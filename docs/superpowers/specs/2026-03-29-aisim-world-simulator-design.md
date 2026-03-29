@@ -33,21 +33,22 @@ The product is the reasoning, not the prediction.
 
 ## 2. Architecture Overview
 
-Seven components, layered bottom-up:
+Eight components, layered bottom-up:
 
 ```
 ┌─────────────────────────────────────────────────────┐
-│  7. Dashboard (later)          — see what's happening│
-│  6. Scenario Interface         — ask "what if?"      │
-│  5. Analysis & Calibration     — sensitivity, drift  │
-│  4. Cognition (rule-based)     — how entities decide │
-│  3. Propagation Engine         — how changes cascade │
+│  8. Dashboard (later)          — see what's happening│
+│  7. Scenario Interface         — ask "what if?"      │
+│  6. Analysis & Calibration     — sensitivity, drift  │
+│  5. Cognition (rule-based)     — how entities decide │
+│  4. Propagation Engine         — how changes cascade │
+│  3. Domain Systems             — world model logic    │
 │  2. World State                — what exists          │
 │  1. Core Engine                — time, events, tick   │
 └─────────────────────────────────────────────────────┘
 ```
 
-Each layer depends only on the layer below it. You can run layers 1-4 and have a working simulator. Layer 5 makes it smarter. Layer 6 makes it interactive. Layer 7 makes it visible.
+Each layer depends only on the layers below it. You can run layers 1-5 and have a working simulator. Layer 6 makes it smarter. Layer 7 makes it interactive. Layer 8 makes it visible.
 
 Three core data structures that everything flows through:
 
@@ -73,7 +74,7 @@ Entity Store ←──→ Dependency Graph ←──→ Event Bus
 | Event clock/scheduler | SimPy | Deterministic heap-queue scheduler, used as pure clock without process model |
 | Entity-Component System | esper | Entity lifecycle, component storage, processor ordering |
 | Dependency graph | NetworkX (→ rustworkx when needed) | Directed weighted graph for structural dependencies |
-| State machines | transitions | Hierarchical entity state transitions with callbacks |
+| State machines | transitions | Hierarchical entity state transitions with callbacks (e.g., Nation: AtPeace→Mobilizing→AtWar; callbacks fire simulation events on transition) |
 | Entity schemas | Pydantic | Typed shells on ECS, validation, serialization |
 | ODE integration | scipy.integrate | Stock-flow continuous dynamics (solve_ivp) |
 | Immutable state | pyrsistent | Copy-on-write state trees for branching and history |
@@ -121,7 +122,7 @@ A "tick" fires whenever the clock reaches a scheduled event. Within each tick:
 
 **Phase 1 — DISCRETE:** Event fires → event bus notifies subscribers → subscribers generate state change proposals → proposals validated against sanity bounds → committed to world state.
 
-**Phase 2 — CONTINUOUS:** Affected entities identified via dependency graph → stock-flow ODEs re-solved for affected subsystems (scipy.integrate.solve_ivp over the time delta since last solve) → continuous state updated.
+**Phase 2 — CONTINUOUS:** Affected entities identified via dependency graph (follow outgoing edges from changed entities) → stock-flow ODEs re-solved for affected subsystems. Each entity tracks its `last_solved_at` timestamp; the ODE is integrated over `[last_solved_at, now]` for that entity specifically. This means entities in quiet regions accumulate a larger dt and "catch up" in one solve when finally touched, while active entities are re-solved frequently with small dt.
 
 **Phase 3 — RESOLUTION:** Check for threshold crossings → generate NEW events for future ticks → update volatility scores → record provenance.
 
@@ -131,9 +132,24 @@ A "tick" fires whenever the clock reaches a scheduled event. Within each tick:
 
 ## 5. World State (Layer 2)
 
+### Entity Registry
+
+Every entity has a unique integer ID (used by ECS and the engine internally) and a unique string name (used in YAML scenarios, CLI, and human-facing output). The registry provides bidirectional lookup:
+
+```python
+class EntityRegistry:
+    def register(self, name: str) -> int: ...   # returns new entity ID
+    def id_of(self, name: str) -> int: ...
+    def name_of(self, entity_id: int) -> str: ...
+```
+
+All external interfaces (YAML, CLI, Python API) accept string names. All internal engine operations use integer IDs. The registry bridges the two.
+
 ### Entity-Component System
 
 Entities are integer IDs with component bags (esper). Pydantic models provide typed access.
+
+**esper holds the mutable working state.** After each tick completes, the working state is snapshotted into a pyrsistent immutable tree for history/branching. esper is the "hot" mutable layer; pyrsistent is the "cold" immutable archive. State is never read from pyrsistent during simulation — only for branching, diffing, and time-travel queries.
 
 Core components:
 
@@ -180,6 +196,9 @@ class Stability:
     economic: float            # 0.0 - 1.0
     political: float           # 0.0 - 1.0
     social: float              # 0.0 - 1.0
+    # Owned by the engine (not any single domain). Updated after all domains
+    # have written their changes, as a derived metric:
+    # overall = weighted_avg(economic, political, social)
 
 @dataclass
 class BehaviorProfile:
@@ -187,6 +206,9 @@ class BehaviorProfile:
     risk_tolerance: float      # 0.0 - 1.0
     cooperation_bias: float    # 0.0 - 1.0
     economic_priority: float   # vs military (sums to 1.0)
+    # Engine-owned (like Stability). Updated after all domains process,
+    # based on cumulative events: wars increase aggression, economic booms
+    # increase risk_tolerance, successful diplomacy increases cooperation_bias.
 ```
 
 ### Relationship Entities
@@ -236,14 +258,18 @@ pyrsistent immutable trees with structural sharing.
 
 ---
 
-## 6. Propagation Engine (Layer 3)
+## 6. Propagation Engine (Layer 4)
 
 ### Dependency Graph
 
-NetworkX directed weighted graph. Nodes = entity IDs. Edges = structural dependencies.
+NetworkX directed weighted graph. Nodes = entity IDs (integers). Edges = structural dependencies.
+
+**Edge direction convention:** Edges point FROM the upstream entity TO the downstream entity that is affected. "USA's GDP depends on trade with China" = edge from China → USA. This means following outgoing edges from a changed entity finds all entities it affects.
 
 ```python
-graph.add_edge("usa", "china",
+# "USA's GDP is affected by China's trade balance"
+# Edge: china → usa (china is upstream, usa is downstream/affected)
+graph.add_edge(registry.id_of("china"), registry.id_of("usa"),
     type="trade_dependency",
     weight=0.15,
     component_read="Economy.trade_balance",
@@ -261,6 +287,8 @@ TRANSFER_FUNCTIONS = {
     "proportional":     lambda delta, weight, dt: delta * weight * dt,
 }
 ```
+
+When multiple incoming edges affect the same component field, their effects are **summed additively**. E.g., if USA's GDP has trade dependency edges from China (weight 0.15) and EU (weight 0.20), and both had trade balance changes, the total delta to USA's GDP is the sum of both transfer function outputs.
 
 Domain experts tune transfer functions without touching engine code. Swapping a simple transfer function for a sophisticated one instantly increases that region's realism.
 
@@ -280,6 +308,8 @@ class SimEvent:
     caused_by: list[str]       # provenance chain
 ```
 
+**Event ordering:** When multiple events are scheduled at the same time, they process in priority order (0=urgent first), then FIFO within the same priority. Each event's handler sees state changes from all previously processed events at that time. **Heartbeat events use priority 2 (low); injected scenario events use priority 1 (normal).** This means a sanction at T=7.0 is processed before the economics heartbeat at T=7.0, so the heartbeat computes with the sanction already applied.
+
 Entities subscribe to event types via their domain's event_subscriptions.
 
 ### Volatility Tracking
@@ -293,14 +323,16 @@ class VolatilityScore:
     upstream_pressure: float
 
 # score = 0.7 * own_changes_normalized + 0.3 * avg(upstream_volatility)
-# Decays by 0.95 per tick when idle
+# Decays exponentially based on elapsed TIME, not ticks:
+#   score *= exp(-0.05 * dt_days)
+# This ensures consistent decay regardless of tick frequency
 ```
 
 Volatility drives: heartbeat frequency, provenance detail level, cognition tier (future), dashboard surfacing.
 
 ---
 
-## 7. Cognition — How Entities Decide (Layer 4)
+## 7. Cognition — How Entities Decide (Layer 5)
 
 Zero-cost by default. The simulation runs on math, not LLMs.
 
@@ -335,6 +367,16 @@ Thresholds parameterized by BehaviorProfile (hawkish nations have lower threshol
 - Response cached — same situation → reuse cached decision
 - Can be disabled entirely with zero impact on simulation
 
+### Entity State Machines
+
+Entities have macro-level states managed by the `transitions` library. These define valid state progressions and fire events on transitions:
+
+- Nation: `Stable → Tensions → Crisis → Conflict → Recovery → Stable`
+- Alliance: `Forming → Active → Strained → Dissolved`
+- TradeRelationship: `Active → Disrupted → Suspended → Terminated`
+
+State transitions are triggered by threshold crossings (e.g., stability < 0.3 → Crisis). The `transitions` library's `on_enter` callbacks inject corresponding simulation events (e.g., entering Crisis fires a `political_crisis` event). This bridges the continuous dynamics (ODE-driven stability scores) with the discrete event system.
+
 ### Decision Validation
 
 Every Tier 1+ decision passes through constraint checks before application:
@@ -354,7 +396,7 @@ Each entity has numeric traits that parameterize decision trees:
 
 ---
 
-## 8. Analysis, Calibration & Observability (Layer 5)
+## 8. Analysis, Calibration & Observability (Layer 6)
 
 ### Causal Provenance
 
@@ -377,7 +419,7 @@ class StateChange:
 
 Storage: last 100 ticks in memory, older streamed to Parquet, queryable via DuckDB across full history.
 
-Memory budget: ~5,000 entities × ~10 changes/tick × 200 bytes = ~10MB per tick window. ~1GB per 1,000 ticks on disk. Laptop-friendly.
+Memory budget (worst case): ~5,000 entities × ~10 changes/tick × 200 bytes = ~10MB per tick window. Typical tick touches ~200-500 entities (one domain's heartbeat), so ~1-2MB per tick in practice. ~1GB per 1,000 ticks on disk as Parquet. Laptop-friendly.
 
 ### Calibration (Dual-Track)
 
@@ -409,7 +451,7 @@ sensitivity_analysis(scenario, parameter="russia.behavior.aggression", n_runs=20
 
 ---
 
-## 9. Domain Systems (Layer 2.5)
+## 9. Domain Systems (Layer 3)
 
 ### Domain Protocol
 
@@ -437,8 +479,8 @@ Read anything, write only owns. Engine enforces this.
 - Models: Cobb-Douglas GDP, basic inflation, unemployment, trade flows via dependency graph
 
 **Geopolitics:**
-- Owns: Diplomacy, BehaviorProfile
-- Reads: Economy, Military, Demographics
+- Owns: Diplomacy
+- Reads: Economy, Military, Demographics, BehaviorProfile
 - Heartbeat: 7 days (daily during crises)
 - Models: Diplomatic tension, alliance strength, conflict risk, strategic decision trees
 
@@ -466,7 +508,7 @@ Read anything, write only owns. Engine enforces this.
 
 ---
 
-## 10. Scenario Interface (Layer 6)
+## 10. Scenario Interface (Layer 7)
 
 ### YAML Scenario Files (canonical format)
 
@@ -474,6 +516,7 @@ Read anything, write only owns. Engine enforces this.
 name: "Russia Sanctions Cascade"
 start_date: "2026-01-01"
 duration_ticks: 365
+base_data: "data/world_2026"     # directory containing nations.csv, trade.csv, etc.
 
 overrides:
   russia:
@@ -501,7 +544,7 @@ outputs:
 ```python
 from aisim import World, Scenario, run
 
-world = World.from_data("data/world_2026.csv")
+world = World.from_data("data/world_2026")  # directory with nations.csv, trade.csv, etc.
 scenario = Scenario.load("scenarios/sanctions_cascade.yaml")
 result = run(world, scenario, ticks=365)
 
@@ -528,7 +571,7 @@ Each version is fully functional and produces real output.
 
 | Version | Scope | Proves |
 |---------|-------|--------|
-| V0.1 | Core engine: SimPy clock, esper ECS, event bus. 2 hardcoded nations, Economy only. Print to terminal. | Engine ticks, events fire, state changes |
+| V0.1 | Core engine: SimPy clock, esper ECS, event bus. 2 hardcoded nations (USA, Russia) with Economy component. Economics domain with daily heartbeat + 1 manually injected event (sanction). Print state changes to terminal each tick. | Engine ticks, heartbeat events fire, injected events propagate, ODE updates economy, state changes print |
 | V0.2 | 5 nations. Economics + Geopolitics domains. Dependency graph + ODE. YAML scenarios. CSV output. | Cross-domain cascade, ODE feedback |
 | V0.3 | Provenance tracking. Parquet streaming. DuckDB queries. Anomaly detection. Volatility scoring. CLI. | "Why did this happen?" is answerable |
 | V0.4 | Real World Bank/SIPRI data. ~30 nations. Behavior profiles from historical data. Calibration scoring. | Runs on real numbers, not toy data |
@@ -568,7 +611,71 @@ Each version is fully functional and produces real output.
 
 ---
 
-## 14. Project Structure
+## 14. Configuration
+
+Global settings live in a `config.yaml` at the project root (with sensible defaults hardcoded as fallback):
+
+```yaml
+time:
+  unit: "day"                    # 1.0 = 1 day
+
+history:
+  memory_depth: 100              # ticks kept in-memory
+  parquet_batch_size: 1000       # ticks per Parquet file
+
+anomaly:
+  oscillation_window: 10         # values tracked for oscillation detection
+  oscillation_threshold: 4       # sign flips to trigger alert
+  outlier_sigma: 3.0             # standard deviations for outlier detection
+
+volatility:
+  self_weight: 0.7               # weight of own changes
+  upstream_weight: 0.3           # weight of upstream pressure
+  decay_rate: 0.05               # exponential decay per day
+
+provenance:
+  full_chain_volatility: 0.5     # above this, record full causal chains
+  summary_only_below: 0.2        # below this, summary-only provenance
+
+cognition:
+  enable_local_llm: false        # Tier 2 disabled by default
+  ollama_model: "qwen2.5:3b"    # model to use if enabled
+  cache_size: 10000              # max cached LLM decisions
+```
+
+Scenarios can override any config value via an optional `config:` block in the YAML.
+
+---
+
+## 15. Error Handling
+
+**ODE solver failure:** If `solve_ivp` fails to converge for an entity, hold that entity's continuous state unchanged for this tick, log a warning, and schedule a retry at the next tick with a smaller dt. If it fails 3 consecutive times, flag as anomaly and clamp affected values to last known good state.
+
+**Domain exception:** If a domain's `handle_event` or `update_continuous` raises an exception, catch it, log the full traceback with entity context, skip that domain's updates for this tick, and continue. The simulation does not crash from a single domain failure.
+
+**Data loading errors:** Malformed CSV rows are skipped with a warning. Missing required fields cause the loader to abort with a clear error message listing which fields are missing and in which file.
+
+**Sanity bound violations:** Values are clamped silently (not thrown), but every clamp is recorded as an anomaly for review.
+
+---
+
+## 16. Testing Strategy
+
+**Determinism tests:** Run the same scenario twice with the same config (no Tier 2 LLM). Assert identical state at every tick. Any divergence is a bug.
+
+**Domain model tests:** Each domain has unit tests validating its economic/geopolitical models against known analytical solutions (e.g., Cobb-Douglas with known inputs should produce known GDP).
+
+**Cascade integration tests:** The "Sanctions Cascade" scenario is the primary integration test. Assert that expected state changes propagate in the correct order with correct magnitudes.
+
+**Anomaly detection tests:** Inject known oscillating data, known outliers, and known bound violations. Assert all are caught.
+
+**Provenance tests:** Run a scenario, query provenance for a specific state change, assert the causal chain is correct and complete.
+
+**Regression tests:** Each bug fix includes a test that reproduces the bug and verifies the fix.
+
+---
+
+## 17. Project Structure
 
 ```
 aisim/
@@ -580,7 +687,7 @@ aisim/
 │   │   ├── ecs.py             # esper wrapper + Pydantic typed shells
 │   │   ├── event_bus.py       # Event types, subscriptions, bus
 │   │   ├── graph.py           # Dependency graph + transfer functions
-│   │   ├── propagation.py     # Tick processor: discrete → continuous → resolution
+│   │   ├── propagation.py     # Tick processor: discrete → continuous → resolution + Stability updater
 │   │   ├── state.py           # pyrsistent state management + branching
 │   │   └── volatility.py      # Volatility scoring
 │   ├── components/
@@ -591,6 +698,7 @@ aisim/
 │   │   ├── demographics.py
 │   │   ├── territory.py
 │   │   ├── behavior.py
+│   │   ├── stability.py       # Stability (engine-owned, derived metric)
 │   │   └── relationships.py   # TradeRelationship, Alliance, etc.
 │   ├── domains/
 │   │   ├── __init__.py
@@ -627,6 +735,7 @@ aisim/
 │   └── ...
 ├── tests/
 │   └── ...
+├── config.yaml                # Global configuration with defaults
 ├── pyproject.toml
 └── README.md
 ```
