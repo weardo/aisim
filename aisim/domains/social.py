@@ -4,6 +4,8 @@ from aisim.components.social import Social
 from aisim.components.economy import Economy
 from aisim.components.military import Military
 from aisim.components.demographics import Demographics
+from aisim.components.media import Media
+from aisim.components.finance import Finance
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent, StateChange
 from aisim.engine.graph import DependencyGraph
@@ -12,7 +14,7 @@ from aisim.engine.graph import DependencyGraph
 class SocialDomain:
     name = "social"
     owns = [Social]
-    reads = [Economy, Military, Demographics]
+    reads = [Economy, Military, Demographics, Media, Finance]
     event_types = {"protest", "social_reform", "crackdown"}
     heartbeat_interval = 14.0
 
@@ -86,17 +88,30 @@ class SocialDomain:
             econ = world.get_component(eid, Economy)
             mil = world.get_component(eid, Military)
 
-            # Unrest increases with high unemployment (>5%)
+            # Unrest increases with high unemployment (>5%) — Alesina-Perotti
             if econ is not None and econ.unemployment > 0.05:
                 old = social.unrest_level
                 social.unrest_level = min(
-                    social.unrest_level + (econ.unemployment - 0.05) * 0.001 * dt, 1.0
+                    social.unrest_level + (econ.unemployment - 0.05) * 0.15 * dt / 365.0, 1.0
                 )
                 if social.unrest_level != old:
                     changes.append(StateChange(
                         tick=0.0, entity_id=eid, component="Social",
                         field="unrest_level", old_value=old, new_value=social.unrest_level,
                         domain=self.name, trigger="continuous:unemployment_unrest",
+                    ))
+
+            # High inflation → unrest
+            if econ is not None and econ.inflation > 0.10:
+                old = social.unrest_level
+                social.unrest_level = min(
+                    social.unrest_level + (econ.inflation - 0.10) * 0.10 * dt / 365.0, 1.0
+                )
+                if social.unrest_level != old:
+                    changes.append(StateChange(
+                        tick=0.0, entity_id=eid, component="Social",
+                        field="unrest_level", old_value=old, new_value=social.unrest_level,
+                        domain=self.name, trigger="continuous:inflation_unrest",
                     ))
 
             # Unrest increases with high inequality (gini > 0.35)
@@ -139,7 +154,7 @@ class SocialDomain:
             if econ is not None and econ.inflation > 0.05:
                 old = social.public_trust
                 social.public_trust = max(
-                    social.public_trust - (econ.inflation - 0.05) * 0.0005 * dt, 0.0
+                    social.public_trust - (econ.inflation - 0.05) * 0.05 * dt / 365.0, 0.0
                 )
                 if social.public_trust != old:
                     changes.append(StateChange(
@@ -157,6 +172,38 @@ class SocialDomain:
                     field="unrest_level", old_value=old, new_value=social.unrest_level,
                     domain=self.name, trigger="continuous:unrest_natural_decay",
                 ))
+
+            # Media disinformation → trust erosion
+            media = world.get_component(eid, Media)
+            if media is not None:
+                old = social.public_trust
+                social.public_trust = max(
+                    social.public_trust - media.disinformation_level * 0.001 * dt, 0.0
+                )
+                if social.public_trust != old:
+                    changes.append(StateChange(
+                        tick=0.0, entity_id=eid, component="Social",
+                        field="public_trust", old_value=old, new_value=social.public_trust,
+                        domain=self.name, trigger="continuous:disinformation_erodes_trust",
+                    ))
+
+            # Stock market → trust (wealth effect)
+            finance = world.get_component(eid, Finance)
+            if finance is not None:
+                old = social.public_trust
+                social.public_trust = min(
+                    max(
+                        social.public_trust + (finance.stock_market_index - 1.0) * 0.05 * dt / 365.0,
+                        0.0,
+                    ),
+                    1.0,
+                )
+                if social.public_trust != old:
+                    changes.append(StateChange(
+                        tick=0.0, entity_id=eid, component="Social",
+                        field="public_trust", old_value=old, new_value=social.public_trust,
+                        domain=self.name, trigger="continuous:stock_market_trust",
+                    ))
 
         return changes
 
