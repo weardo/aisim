@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+from aisim.components.social import Social
+from aisim.components.economy import Economy
+from aisim.components.military import Military
+from aisim.components.demographics import Demographics
+from aisim.engine.ecs import WorldState
+from aisim.engine.event_bus import SimEvent, StateChange
+from aisim.engine.graph import DependencyGraph
+
+
+class SocialDomain:
+    name = "social"
+    owns = [Social]
+    reads = [Economy, Military, Demographics]
+    event_types = {"protest", "social_reform", "crackdown"}
+    heartbeat_interval = 14.0
+
+    def handle_event(self, event: SimEvent, world: WorldState) -> list[StateChange]:
+        changes: list[StateChange] = []
+        eid = event.source
+        social = world.get_component(eid, Social)
+        if social is None:
+            return changes
+
+        if event.event_type == "protest":
+            old_unrest = social.unrest_level
+            old_trust = social.public_trust
+            social.unrest_level = min(social.unrest_level + 0.1, 1.0)
+            social.public_trust = max(social.public_trust - 0.05, 0.0)
+            changes.append(StateChange(
+                tick=event.time, entity_id=eid, component="Social",
+                field="unrest_level", old_value=old_unrest, new_value=social.unrest_level,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+            changes.append(StateChange(
+                tick=event.time, entity_id=eid, component="Social",
+                field="public_trust", old_value=old_trust, new_value=social.public_trust,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+
+        elif event.event_type == "crackdown":
+            old_unrest = social.unrest_level
+            old_trust = social.public_trust
+            social.unrest_level = max(social.unrest_level - 0.15, 0.0)
+            social.public_trust = max(social.public_trust - 0.10, 0.0)
+            changes.append(StateChange(
+                tick=event.time, entity_id=eid, component="Social",
+                field="unrest_level", old_value=old_unrest, new_value=social.unrest_level,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+            changes.append(StateChange(
+                tick=event.time, entity_id=eid, component="Social",
+                field="public_trust", old_value=old_trust, new_value=social.public_trust,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+
+        elif event.event_type == "social_reform":
+            old_gini = social.inequality_gini
+            old_trust = social.public_trust
+            social.inequality_gini = max(social.inequality_gini - 0.02, 0.0)
+            social.public_trust = min(social.public_trust + 0.05, 1.0)
+            changes.append(StateChange(
+                tick=event.time, entity_id=eid, component="Social",
+                field="inequality_gini", old_value=old_gini, new_value=social.inequality_gini,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+            changes.append(StateChange(
+                tick=event.time, entity_id=eid, component="Social",
+                field="public_trust", old_value=old_trust, new_value=social.public_trust,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+
+        return changes
+
+    def update_continuous(self, world: WorldState, dt: float, graph: DependencyGraph) -> list[StateChange]:
+        changes: list[StateChange] = []
+
+        for eid, (social,) in world.get_entities_with(Social):
+            econ = world.get_component(eid, Economy)
+            mil = world.get_component(eid, Military)
+
+            # Unrest increases with high unemployment (>5%)
+            if econ is not None and econ.unemployment > 0.05:
+                old = social.unrest_level
+                social.unrest_level = min(
+                    social.unrest_level + (econ.unemployment - 0.05) * 0.001 * dt, 1.0
+                )
+                if social.unrest_level != old:
+                    changes.append(StateChange(
+                        tick=0.0, entity_id=eid, component="Social",
+                        field="unrest_level", old_value=old, new_value=social.unrest_level,
+                        domain=self.name, trigger="continuous:unemployment_unrest",
+                    ))
+
+            # Unrest increases with high inequality (gini > 0.35)
+            if social.inequality_gini > 0.35:
+                old = social.unrest_level
+                social.unrest_level = min(
+                    social.unrest_level + (social.inequality_gini - 0.35) * 0.0005 * dt, 1.0
+                )
+                if social.unrest_level != old:
+                    changes.append(StateChange(
+                        tick=0.0, entity_id=eid, component="Social",
+                        field="unrest_level", old_value=old, new_value=social.unrest_level,
+                        domain=self.name, trigger="continuous:inequality_unrest",
+                    ))
+
+            # Unrest increases during war
+            if mil is not None and mil.active_conflicts > 0:
+                old = social.unrest_level
+                social.unrest_level = min(social.unrest_level + 0.0003 * dt, 1.0)
+                if social.unrest_level != old:
+                    changes.append(StateChange(
+                        tick=0.0, entity_id=eid, component="Social",
+                        field="unrest_level", old_value=old, new_value=social.unrest_level,
+                        domain=self.name, trigger="continuous:war_unrest",
+                    ))
+
+            # Stability erodes with unrest
+            old = social.stability_index
+            social.stability_index = max(
+                social.stability_index - social.unrest_level * 0.001 * dt, 0.0
+            )
+            if social.stability_index != old:
+                changes.append(StateChange(
+                    tick=0.0, entity_id=eid, component="Social",
+                    field="stability_index", old_value=old, new_value=social.stability_index,
+                    domain=self.name, trigger="continuous:unrest_erodes_stability",
+                ))
+
+            # Public trust decays with high inflation (>5%)
+            if econ is not None and econ.inflation > 0.05:
+                old = social.public_trust
+                social.public_trust = max(
+                    social.public_trust - (econ.inflation - 0.05) * 0.0005 * dt, 0.0
+                )
+                if social.public_trust != old:
+                    changes.append(StateChange(
+                        tick=0.0, entity_id=eid, component="Social",
+                        field="public_trust", old_value=old, new_value=social.public_trust,
+                        domain=self.name, trigger="continuous:inflation_erodes_trust",
+                    ))
+
+            # Natural decay: unrest slowly decays toward calm
+            old = social.unrest_level
+            social.unrest_level = max(social.unrest_level - 0.0002 * dt, 0.0)
+            if social.unrest_level != old:
+                changes.append(StateChange(
+                    tick=0.0, entity_id=eid, component="Social",
+                    field="unrest_level", old_value=old, new_value=social.unrest_level,
+                    domain=self.name, trigger="continuous:unrest_natural_decay",
+                ))
+
+        return changes
+
+    def check_thresholds(self, world: WorldState) -> list[SimEvent]:
+        events: list[SimEvent] = []
+        for eid, (social,) in world.get_entities_with(Social):
+            if social.unrest_level > 0.7:
+                events.append(SimEvent(
+                    time=0.0, priority=1, event_type="protest",
+                    source=eid, target=None,
+                    payload={"unrest_level": social.unrest_level},
+                    caused_by=[],
+                ))
+            if social.stability_index < 0.2:
+                events.append(SimEvent(
+                    time=0.0, priority=1, event_type="social_crisis",
+                    source=eid, target=None,
+                    payload={"stability_index": social.stability_index},
+                    caused_by=[],
+                ))
+        return events
