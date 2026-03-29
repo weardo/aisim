@@ -1,0 +1,8 @@
+party_a,party_b,volume,tariff_rate,dependency_score
+usa,china,700000000000,0.15,0.3
+usa,eu,800000000000,0.03,0.25
+usa,russia,30000000000,0.05,0.01
+china,eu,600000000000,0.05,0.15
+china,india,120000000000,0.08,0.1
+russia,eu,250000000000,0.04,0.2
+russia,india,40000000000,0.06,0.05

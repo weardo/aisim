@@ -1,0 +1,4 @@
+members,type,strength,binding
+usa;eu,military,0.9,true
+usa;eu,economic,0.85,true
+china;russia,political,0.6,false
