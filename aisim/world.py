@@ -3,6 +3,9 @@ from __future__ import annotations
 import csv
 import os
 
+from aisim.analysis.anomaly import AnomalyDetector
+from aisim.analysis.provenance import ProvenanceStore
+from aisim.analysis.volatility import VolatilityTracker
 from aisim.components.behavior import BehaviorProfile
 from aisim.components.economy import Economy
 from aisim.components.diplomacy import Diplomacy
@@ -22,7 +25,8 @@ from aisim.scenario import Scenario
 class World:
     """Data-driven simulation world loaded from a YAML scenario."""
 
-    def __init__(self, scenario: Scenario, output_path: str | None = None) -> None:
+    def __init__(self, scenario: Scenario, output_path: str | None = None,
+                 parquet_dir: str | None = None) -> None:
         self.scenario = scenario
         self.registry = EntityRegistry()
         self.state = WorldState()
@@ -38,6 +42,11 @@ class World:
         if output_path is not None:
             self._recorder = CSVRecorder(output_path)
 
+        self.provenance = ProvenanceStore(memory_depth=100, parquet_dir=parquet_dir, flush_threshold=500)
+        self.anomaly_detector = AnomalyDetector()
+        self.volatility = VolatilityTracker()
+        self.quiet = False
+
         # Track which entity names are nations (not trade/alliance entities)
         self._nation_names: list[str] = []
 
@@ -52,9 +61,10 @@ class World:
         )
 
     @classmethod
-    def from_scenario(cls, path: str, output_path: str | None = None) -> World:
+    def from_scenario(cls, path: str, output_path: str | None = None,
+                      parquet_dir: str | None = None) -> "World":
         scenario = Scenario.load(path)
-        return cls(scenario, output_path=output_path)
+        return cls(scenario, output_path=output_path, parquet_dir=parquet_dir)
 
     @property
     def nation_names(self) -> list[str]:
@@ -159,11 +169,21 @@ class World:
             )
             day += 7
 
+    def _record_analysis(self, changes, current_time: float) -> None:
+        self.provenance.record_many(changes)
+        for c in changes:
+            if isinstance(c.old_value, (int, float)) and isinstance(c.new_value, (int, float)):
+                self.anomaly_detector.record_delta(c.entity_id, c.field, c.new_value - c.old_value)
+                self.volatility.record_change(c.entity_id, current_time)
+        self.volatility.update(current_time)
+
     def _handle_scheduled_event(self, event: SimEvent) -> None:
         changes = self.processor.process_tick(event, current_time=event.time)
         if self._recorder is not None:
             self._recorder.record_many(changes)
-        self._print_changes(event.time, changes, event=event)
+        self._record_analysis(changes, event.time)
+        if not self.quiet:
+            self._print_changes(event.time, changes, event=event)
 
     def _handle_heartbeat(self, domain, current_time: float, dt: float) -> None:
         last = self.processor.last_solved_at(domain.name)
@@ -172,7 +192,8 @@ class World:
         changes = self.processor.process_heartbeat(domain, current_time, dt)
         if self._recorder is not None:
             self._recorder.record_many(changes)
-        if changes:
+        self._record_analysis(changes, current_time)
+        if changes and not self.quiet:
             self._print_changes(current_time, changes)
 
     def _print_changes(self, time: float, changes, event: SimEvent | None = None) -> None:
@@ -208,3 +229,6 @@ class World:
         self.clock.advance_to(float(self.scenario.duration_ticks))
         if self._recorder is not None:
             self._recorder.close()
+
+    def close(self) -> None:
+        self.provenance.close()

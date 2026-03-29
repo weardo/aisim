@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+import argparse
+import sys
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="aisim", description="AISim — World Scenario Explorer")
+    subparsers = parser.add_subparsers(dest="command")
+
+    run_parser = subparsers.add_parser("run", help="Run a simulation scenario")
+    run_parser.add_argument("scenario", help="Path to YAML scenario file")
+    run_parser.add_argument("--ticks", type=int, default=None, help="Override duration_ticks")
+    run_parser.add_argument("--output", "-o", help="Path for CSV output")
+    run_parser.add_argument("--parquet-dir", help="Directory for Parquet provenance output")
+    run_parser.add_argument("--quiet", "-q", action="store_true", help="Suppress per-tick output")
+
+    args = parser.parse_args(argv)
+
+    if args.command == "run":
+        _cmd_run(args)
+    else:
+        parser.print_help()
+        sys.exit(1)
+
+
+def _cmd_run(args) -> None:
+    from aisim.world import World
+    from aisim.components.economy import Economy
+
+    world = World.from_scenario(
+        args.scenario,
+        output_path=args.output,
+        parquet_dir=args.parquet_dir,
+    )
+
+    if args.ticks:
+        world.scenario.duration_ticks = args.ticks
+    if args.quiet:
+        world.quiet = True
+
+    print("=" * 60)
+    print(f"AISim — {world.scenario.name}")
+    print(f"Nations: {', '.join(world.nation_names)}")
+    print(f"Duration: {world.scenario.duration_ticks} days")
+    print("=" * 60)
+
+    world.run()
+
+    print("\n" + "=" * 60)
+    print(f"FINAL STATE (Day {world.scenario.duration_ticks})")
+    print("=" * 60)
+    for name in world.nation_names:
+        eid = world.registry.id_of(name)
+        econ = world.state.get_component(eid, Economy)
+        if econ:
+            print(f"\n{name.upper()}:")
+            print(f"  GDP:           ${econ.gdp:.2e}")
+            print(f"  Inflation:     {econ.inflation:.2%}")
+            print(f"  Unemployment:  {econ.unemployment:.2%}")
+            print(f"  Trade Balance: ${econ.trade_balance:.2e}")
+
+    top = world.volatility.get_top(n=5)
+    if top:
+        print("\nVOLATILITY (top 5):")
+        for eid, score in top:
+            try:
+                name = world.registry.name_of(eid)
+            except KeyError:
+                name = f"entity_{eid}"
+            print(f"  {name}: {score:.3f}")
+
+    world.close()
+    if args.output:
+        print(f"\nCSV output: {args.output}")
+    if args.parquet_dir:
+        print(f"Parquet provenance: {args.parquet_dir}")

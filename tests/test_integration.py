@@ -91,3 +91,29 @@ def test_scenario_deterministic():
         e1 = w1.state.get_component(w1.registry.id_of(name), Economy)
         e2 = w2.state.get_component(w2.registry.id_of(name), Economy)
         assert e1.gdp == e2.gdp
+
+
+def test_provenance_recorded():
+    world = World.from_scenario(_SCENARIO)
+    world.run()
+    recent = world.provenance.query_recent(field="gdp", n=5)
+    assert len(recent) > 0
+
+
+def test_volatility_tracked():
+    world = World.from_scenario(_SCENARIO)
+    world.run()
+    top = world.volatility.get_top(n=5)
+    assert len(top) > 0
+    # At least one entity should have nonzero volatility
+    assert top[0][1] > 0
+
+
+def test_parquet_output():
+    import tempfile, os
+    tmpdir = tempfile.mkdtemp()
+    world = World.from_scenario(_SCENARIO, parquet_dir=tmpdir)
+    world.run()
+    world.close()
+    parquet_files = [f for f in os.listdir(tmpdir) if f.endswith(".parquet")]
+    assert len(parquet_files) >= 1
