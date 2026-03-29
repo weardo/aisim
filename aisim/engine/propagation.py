@@ -86,7 +86,7 @@ class TickProcessor:
         all_changes.extend(self._enforce_all_bounds(current_time))
 
         for domain in self.domains:
-            new_events = domain.check_thresholds(self.world)
+            new_events = domain.check_thresholds(self.world, current_time)
             for evt in new_events:
                 evt.time = current_time + 1.0
                 self.bus.publish(evt)
@@ -101,7 +101,7 @@ class TickProcessor:
             c.tick = current_time
         changes.extend(self._enforce_all_bounds(current_time))
 
-        new_events = domain.check_thresholds(self.world)
+        new_events = domain.check_thresholds(self.world, current_time)
         for evt in new_events:
             evt.time = current_time + domain.heartbeat_interval
             self.bus.publish(evt)

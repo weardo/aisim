@@ -11,11 +11,35 @@ class MediaDomain:
     name = "media"
     owns = [Media]
     reads = [Social]
-    event_types = {"disinformation_campaign", "press_crackdown", "media_liberalization"}
+    event_types = {"disinformation_campaign", "press_crackdown", "media_liberalization", "protest"}
     heartbeat_interval = 14.0
+
+    def __init__(self) -> None:
+        self._cooldowns: dict[tuple[int, str], float] = {}
+
+    def _can_fire(self, eid: int, event_type: str, current_time: float, cooldown: float = 30.0) -> bool:
+        key = (eid, event_type)
+        last = self._cooldowns.get(key, -999.0)
+        if current_time - last < cooldown:
+            return False
+        self._cooldowns[key] = current_time
+        return True
 
     def handle_event(self, event: SimEvent, world: WorldState) -> list[StateChange]:
         changes: list[StateChange] = []
+
+        if event.event_type == "protest":
+            media = world.get_component(event.source, Media)
+            if media is not None:
+                old = media.disinformation_level
+                media.disinformation_level = min(media.disinformation_level + 0.05, 1.0)
+                changes.append(StateChange(
+                    tick=event.time, entity_id=event.source, component="Media",
+                    field="disinformation_level", old_value=old, new_value=media.disinformation_level,
+                    domain=self.name, trigger=f"event:{event.event_type}",
+                    caused_by=event.caused_by,
+                ))
+            return changes
 
         if event.event_type == "disinformation_campaign":
             # Target's disinformation level increases
@@ -133,10 +157,10 @@ class MediaDomain:
 
         return changes
 
-    def check_thresholds(self, world: WorldState) -> list[SimEvent]:
+    def check_thresholds(self, world: WorldState, current_time: float = 0.0) -> list[SimEvent]:
         events: list[SimEvent] = []
         for eid, (media,) in world.get_entities_with(Media):
-            if media.disinformation_level > 0.8:
+            if media.disinformation_level > 0.8 and self._can_fire(eid, "information_crisis", current_time):
                 events.append(SimEvent(
                     time=0.0, priority=1, event_type="information_crisis",
                     source=eid, target=None,

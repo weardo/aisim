@@ -27,13 +27,76 @@ class EconomicsDomain:
     name = "economics"
     owns = [Economy, TradeRelationship]
     reads: list[type] = [Military, Energy, Social, Technology, Finance, Climate, Regulatory, Demographics]
-    event_types = {"sanction_imposed", "trade_deal_signed", "resource_shock"}
+    event_types = {
+        "sanction_imposed", "trade_deal_signed", "resource_shock",
+        "currency_crisis", "energy_crisis", "natural_disaster",
+    }
     heartbeat_interval = 1.0
+
+    def __init__(self) -> None:
+        self._cooldowns: dict[tuple[int, str], float] = {}
+
+    def _can_fire(self, eid: int, event_type: str, current_time: float, cooldown: float = 30.0) -> bool:
+        key = (eid, event_type)
+        last = self._cooldowns.get(key, -999.0)
+        if current_time - last < cooldown:
+            return False
+        self._cooldowns[key] = current_time
+        return True
 
     def handle_event(self, event: SimEvent, world: WorldState) -> list[StateChange]:
         if event.event_type == "sanction_imposed":
             return self._handle_sanction(event, world)
+        if event.event_type == "currency_crisis":
+            return self._handle_currency_crisis(event, world)
+        if event.event_type == "energy_crisis":
+            return self._handle_energy_crisis(event, world)
+        if event.event_type == "natural_disaster":
+            return self._handle_natural_disaster(event, world)
         return []
+
+    def _handle_currency_crisis(self, event: SimEvent, world: WorldState) -> list[StateChange]:
+        changes: list[StateChange] = []
+        econ = world.get_component(event.source, Economy)
+        if econ is not None:
+            old = econ.inflation
+            econ.inflation += 0.05
+            changes.append(StateChange(
+                tick=event.time, entity_id=event.source, component="Economy",
+                field="inflation", old_value=old, new_value=econ.inflation,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+        return changes
+
+    def _handle_energy_crisis(self, event: SimEvent, world: WorldState) -> list[StateChange]:
+        changes: list[StateChange] = []
+        econ = world.get_component(event.source, Economy)
+        if econ is not None:
+            old = econ.inflation
+            econ.inflation += 0.03
+            changes.append(StateChange(
+                tick=event.time, entity_id=event.source, component="Economy",
+                field="inflation", old_value=old, new_value=econ.inflation,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+        return changes
+
+    def _handle_natural_disaster(self, event: SimEvent, world: WorldState) -> list[StateChange]:
+        changes: list[StateChange] = []
+        econ = world.get_component(event.source, Economy)
+        if econ is not None:
+            old = econ.gdp
+            damage = econ.gdp * 0.01
+            econ.gdp -= damage
+            changes.append(StateChange(
+                tick=event.time, entity_id=event.source, component="Economy",
+                field="gdp", old_value=old, new_value=econ.gdp,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+        return changes
 
     def _handle_sanction(self, event: SimEvent, world: WorldState) -> list[StateChange]:
         changes: list[StateChange] = []
@@ -169,10 +232,10 @@ class EconomicsDomain:
 
         return changes
 
-    def check_thresholds(self, world: WorldState) -> list[SimEvent]:
+    def check_thresholds(self, world: WorldState, current_time: float = 0.0) -> list[SimEvent]:
         events: list[SimEvent] = []
         for eid, (econ,) in world.get_entities_with(Economy):
-            if econ.gdp < 0 or econ.unemployment > 0.25:
+            if (econ.gdp < 0 or econ.unemployment > 0.25) and self._can_fire(eid, "economic_crisis", current_time):
                 events.append(SimEvent(
                     time=0.0, priority=1, event_type="economic_crisis",
                     source=eid, target=None,

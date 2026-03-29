@@ -11,14 +11,36 @@ class FinanceDomain:
     name = "finance"
     owns = [Finance]
     reads = [Economy]
-    event_types = {"rate_hike", "rate_cut", "currency_crisis", "market_crash"}
+    event_types = {"rate_hike", "rate_cut", "currency_crisis", "market_crash", "economic_crisis"}
     heartbeat_interval = 7.0
+
+    def __init__(self) -> None:
+        self._cooldowns: dict[tuple[int, str], float] = {}
+
+    def _can_fire(self, eid: int, event_type: str, current_time: float, cooldown: float = 30.0) -> bool:
+        key = (eid, event_type)
+        last = self._cooldowns.get(key, -999.0)
+        if current_time - last < cooldown:
+            return False
+        self._cooldowns[key] = current_time
+        return True
 
     def handle_event(self, event: SimEvent, world: WorldState) -> list[StateChange]:
         changes: list[StateChange] = []
 
         fin = world.get_component(event.source, Finance)
         if fin is None:
+            return changes
+
+        if event.event_type == "economic_crisis":
+            old = fin.stock_market_index
+            fin.stock_market_index *= 0.85  # 15% crash
+            changes.append(StateChange(
+                tick=event.time, entity_id=event.source, component="Finance",
+                field="stock_market_index", old_value=old, new_value=fin.stock_market_index,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
             return changes
 
         if event.event_type == "rate_hike":
@@ -117,7 +139,7 @@ class FinanceDomain:
 
         return changes
 
-    def check_thresholds(self, world: WorldState) -> list[SimEvent]:
+    def check_thresholds(self, world: WorldState, current_time: float = 0.0) -> list[SimEvent]:
         events: list[SimEvent] = []
         for eid, (fin,) in world.get_entities_with(Finance):
             econ = world.get_component(eid, Economy)
@@ -126,16 +148,17 @@ class FinanceDomain:
             if econ is not None and econ.trade_balance < 0:
                 monthly_imports = abs(econ.trade_balance) / 12.0
                 if monthly_imports > 0 and fin.foreign_reserves < monthly_imports:
-                    events.append(SimEvent(
-                        time=0.0, priority=1, event_type="currency_crisis",
-                        source=eid, target=None,
-                        payload={"foreign_reserves": fin.foreign_reserves,
-                                 "monthly_imports": monthly_imports},
-                        caused_by=[],
-                    ))
+                    if self._can_fire(eid, "currency_crisis", current_time):
+                        events.append(SimEvent(
+                            time=0.0, priority=1, event_type="currency_crisis",
+                            source=eid, target=None,
+                            payload={"foreign_reserves": fin.foreign_reserves,
+                                     "monthly_imports": monthly_imports},
+                            caused_by=[],
+                        ))
 
             # Cascading market crash
-            if fin.stock_market_index < 0.5:
+            if fin.stock_market_index < 0.5 and self._can_fire(eid, "market_crash", current_time):
                 events.append(SimEvent(
                     time=0.0, priority=1, event_type="market_crash",
                     source=eid, target=None,

@@ -17,6 +17,17 @@ class MilitaryDomain:
     event_types = {"war_declared", "ceasefire", "military_buildup"}
     heartbeat_interval = 7.0
 
+    def __init__(self) -> None:
+        self._cooldowns: dict[tuple[int, str], float] = {}
+
+    def _can_fire(self, eid: int, event_type: str, current_time: float, cooldown: float = 30.0) -> bool:
+        key = (eid, event_type)
+        last = self._cooldowns.get(key, -999.0)
+        if current_time - last < cooldown:
+            return False
+        self._cooldowns[key] = current_time
+        return True
+
     def handle_event(self, event: SimEvent, world: WorldState) -> list[StateChange]:
         if event.event_type == "war_declared":
             return self._handle_war(event, world)
@@ -137,17 +148,18 @@ class MilitaryDomain:
 
         return changes
 
-    def check_thresholds(self, world: WorldState) -> list[SimEvent]:
+    def check_thresholds(self, world: WorldState, current_time: float = 0.0) -> list[SimEvent]:
         events: list[SimEvent] = []
         for eid, (mil,) in world.get_entities_with(Military):
             # Military crisis: low readiness during conflict
             if mil.readiness < 0.3 and mil.active_conflicts > 0:
-                events.append(SimEvent(
-                    time=0.0, priority=1, event_type="military_crisis",
-                    source=eid, target=None,
-                    payload={"readiness": mil.readiness, "conflicts": mil.active_conflicts},
-                    caused_by=[],
-                ))
+                if self._can_fire(eid, "military_crisis", current_time):
+                    events.append(SimEvent(
+                        time=0.0, priority=1, event_type="military_crisis",
+                        source=eid, target=None,
+                        payload={"readiness": mil.readiness, "conflicts": mil.active_conflicts},
+                        caused_by=[],
+                    ))
 
             # Automatic buildup when tensions are very high
             diplo = world.get_component(eid, Diplomacy)
@@ -155,11 +167,12 @@ class MilitaryDomain:
             if diplo and profile and profile.aggression > 0.6 and mil.readiness > 0.5:
                 for other_id, tension in diplo.diplomatic_tension.items():
                     if tension > 0.85:
-                        events.append(SimEvent(
-                            time=0.0, priority=1, event_type="military_buildup",
-                            source=eid, target=None,
-                            payload={"trigger_tension": tension, "rival": other_id},
-                            caused_by=[],
-                        ))
+                        if self._can_fire(eid, "military_buildup", current_time):
+                            events.append(SimEvent(
+                                time=0.0, priority=1, event_type="military_buildup",
+                                source=eid, target=None,
+                                payload={"trigger_tension": tension, "rival": other_id},
+                                caused_by=[],
+                            ))
                         break  # one buildup per entity per check
         return events

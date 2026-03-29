@@ -109,7 +109,7 @@ class RegulatoryDomain:
 
         return changes
 
-    def check_thresholds(self, world: WorldState) -> list[SimEvent]:
+    def check_thresholds(self, world: WorldState, current_time: float = 0.0) -> list[SimEvent]:
         events: list[SimEvent] = []
         for eid, (reg,) in world.get_entities_with(Regulatory):
             if reg.corruption_index < 0.2:

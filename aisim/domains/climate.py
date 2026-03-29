@@ -16,7 +16,15 @@ class ClimateDomain:
     heartbeat_interval = 90.0
 
     def __init__(self) -> None:
-        pass
+        self._cooldowns: dict[tuple[int, str], float] = {}
+
+    def _can_fire(self, eid: int, event_type: str, current_time: float, cooldown: float = 30.0) -> bool:
+        key = (eid, event_type)
+        last = self._cooldowns.get(key, -999.0)
+        if current_time - last < cooldown:
+            return False
+        self._cooldowns[key] = current_time
+        return True
 
     def handle_event(self, event: SimEvent, world: WorldState) -> list[StateChange]:
         changes: list[StateChange] = []
@@ -118,10 +126,10 @@ class ClimateDomain:
 
         return changes
 
-    def check_thresholds(self, world: WorldState) -> list[SimEvent]:
+    def check_thresholds(self, world: WorldState, current_time: float = 0.0) -> list[SimEvent]:
         events: list[SimEvent] = []
         for eid, (climate,) in world.get_entities_with(Climate):
-            if climate.disaster_risk > 0.7:
+            if climate.disaster_risk > 0.7 and self._can_fire(eid, "natural_disaster", current_time):
                 events.append(SimEvent(
                     time=0.0, priority=1, event_type="natural_disaster",
                     source=eid, target=eid,

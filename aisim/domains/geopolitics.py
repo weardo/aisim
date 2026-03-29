@@ -16,12 +16,30 @@ class GeopoliticsDomain:
     name = "geopolitics"
     owns = [Diplomacy]
     reads = [Economy, BehaviorProfile, Military]
-    event_types = {"sanction_imposed", "war_declared", "treaty_signed"}
+    event_types = {
+        "sanction_imposed", "war_declared", "treaty_signed",
+        "protest", "social_crisis", "military_crisis",
+    }
     heartbeat_interval = 7.0
+
+    def __init__(self) -> None:
+        self._cooldowns: dict[tuple[int, str], float] = {}
+
+    def _can_fire(self, eid: int, event_type: str, current_time: float, cooldown: float = 30.0) -> bool:
+        key = (eid, event_type)
+        last = self._cooldowns.get(key, -999.0)
+        if current_time - last < cooldown:
+            return False
+        self._cooldowns[key] = current_time
+        return True
 
     def handle_event(self, event: SimEvent, world: WorldState) -> list[StateChange]:
         if event.event_type == "sanction_imposed":
             return self._handle_sanction(event, world)
+        if event.event_type in ("protest", "social_crisis"):
+            return self._handle_internal_instability(event, world)
+        if event.event_type == "military_crisis":
+            return self._handle_military_crisis(event, world)
         return []
 
     def _handle_sanction(self, event: SimEvent, world: WorldState) -> list[StateChange]:
@@ -50,6 +68,41 @@ class GeopoliticsDomain:
             if target not in source_diplo.sanctions_imposed:
                 source_diplo.sanctions_imposed.append(target)
 
+        return changes
+
+    def _handle_internal_instability(self, event: SimEvent, world: WorldState) -> list[StateChange]:
+        changes: list[StateChange] = []
+        # Rivals see opportunity — tension rises with rivals
+        diplo = world.get_component(event.source, Diplomacy)
+        if diplo is not None:
+            for rival in diplo.rivals:
+                rival_diplo = world.get_component(rival, Diplomacy)
+                if rival_diplo is not None:
+                    old = rival_diplo.diplomatic_tension.get(event.source, 0.0)
+                    rival_diplo.diplomatic_tension[event.source] = min(old + 0.05, 1.0)
+                    changes.append(StateChange(
+                        tick=event.time, entity_id=rival,
+                        component="Diplomacy", field="diplomatic_tension",
+                        old_value=old, new_value=rival_diplo.diplomatic_tension[event.source],
+                        domain=self.name, trigger=f"event:{event.event_type}",
+                        caused_by=event.caused_by,
+                    ))
+        return changes
+
+    def _handle_military_crisis(self, event: SimEvent, world: WorldState) -> list[StateChange]:
+        changes: list[StateChange] = []
+        # Weak military during conflict → diplomatic pressure, potential ceasefire
+        profile = world.get_component(event.source, BehaviorProfile)
+        if profile is not None:
+            old = profile.aggression
+            profile.aggression = max(profile.aggression - 0.05, 0.0)
+            changes.append(StateChange(
+                tick=event.time, entity_id=event.source,
+                component="BehaviorProfile", field="aggression",
+                old_value=old, new_value=profile.aggression,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
         return changes
 
     def update_continuous(self, world: WorldState, dt: float, graph: DependencyGraph) -> list[StateChange]:
@@ -91,5 +144,22 @@ class GeopoliticsDomain:
 
         return changes
 
-    def check_thresholds(self, world: WorldState) -> list[SimEvent]:
-        return []
+    def check_thresholds(self, world: WorldState, current_time: float = 0.0) -> list[SimEvent]:
+        events: list[SimEvent] = []
+        for eid, (diplo,) in world.get_entities_with(Diplomacy):
+            profile = world.get_component(eid, BehaviorProfile)
+            if not profile:
+                continue
+            for other_id, tension in diplo.diplomatic_tension.items():
+                # Very high tension + aggressive nation → sanction
+                if tension > 0.9 and profile.aggression > 0.6:
+                    if other_id not in diplo.sanctions_imposed:
+                        if self._can_fire(eid, "sanction_imposed", current_time):
+                            events.append(SimEvent(
+                                time=0.0, priority=1, event_type="sanction_imposed",
+                                source=eid, target=other_id,
+                                payload={"severity": "moderate", "auto_generated": True},
+                                caused_by=[],
+                            ))
+                            break  # one auto-sanction per entity per check
+        return events

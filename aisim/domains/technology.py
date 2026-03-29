@@ -97,7 +97,7 @@ class TechnologyDomain:
 
         return changes
 
-    def check_thresholds(self, world: WorldState) -> list[SimEvent]:
+    def check_thresholds(self, world: WorldState, current_time: float = 0.0) -> list[SimEvent]:
         events: list[SimEvent] = []
         for eid, (tech,) in world.get_entities_with(Technology):
             initial = self._initial_innovation.get(eid)

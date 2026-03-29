@@ -21,6 +21,15 @@ class EnergyDomain:
 
     def __init__(self) -> None:
         self._warned_reserves: set[int] = set()
+        self._cooldowns: dict[tuple[int, str], float] = {}
+
+    def _can_fire(self, eid: int, event_type: str, current_time: float, cooldown: float = 30.0) -> bool:
+        key = (eid, event_type)
+        last = self._cooldowns.get(key, -999.0)
+        if current_time - last < cooldown:
+            return False
+        self._cooldowns[key] = current_time
+        return True
 
     def handle_event(self, event: SimEvent, world: WorldState) -> list[StateChange]:
         changes: list[StateChange] = []
@@ -109,11 +118,11 @@ class EnergyDomain:
 
         return changes
 
-    def check_thresholds(self, world: WorldState) -> list[SimEvent]:
+    def check_thresholds(self, world: WorldState, current_time: float = 0.0) -> list[SimEvent]:
         events: list[SimEvent] = []
         for eid, (energy,) in world.get_entities_with(Energy):
             # Energy crisis: price index too high
-            if energy.energy_price_index > 3.0:
+            if energy.energy_price_index > 3.0 and self._can_fire(eid, "energy_crisis", current_time):
                 events.append(SimEvent(
                     time=0.0, priority=1, event_type="energy_crisis",
                     source=eid, target=None,
