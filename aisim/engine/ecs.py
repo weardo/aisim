@@ -1,4 +1,49 @@
+import uuid
+
 import esper
+
+
+class WorldState:
+    """Wraps esper (v3.x module-level API) for entity-component storage.
+
+    Each instance owns a dedicated named world context so multiple WorldState
+    objects can coexist without sharing entities or components.
+    """
+
+    def __init__(self) -> None:
+        self._world_name: str = str(uuid.uuid4())
+        esper.switch_world(self._world_name)
+
+    # ------------------------------------------------------------------
+    # Internal helper: ensure our world context is active before any call
+    # ------------------------------------------------------------------
+    def _activate(self) -> None:
+        if esper.current_world != self._world_name:
+            esper.switch_world(self._world_name)
+
+    def create_entity(self, *components: object, entity_id: int | None = None) -> int:
+        """Create an entity. If entity_id is provided, ensures esper uses that ID."""
+        self._activate()
+        eid = esper.create_entity(*components)
+        if entity_id is not None and eid != entity_id:
+            raise RuntimeError(
+                f"Entity ID mismatch: registry assigned {entity_id} but esper assigned {eid}. "
+                "Entities must be created in registry order."
+            )
+        return eid
+
+    def add_component(self, entity_id: int, component: object) -> None:
+        self._activate()
+        esper.add_component(entity_id, component)
+
+    def get_component(self, entity_id: int, component_type: type) -> object | None:
+        self._activate()
+        return esper.try_component(entity_id, component_type)
+
+    def get_entities_with(self, *component_types: type):
+        """Yield (entity_id, (components...)) for entities having all given component types."""
+        self._activate()
+        yield from esper.get_components(*component_types)
 
 
 class EntityRegistry:

@@ -32,7 +32,43 @@ def test_trade_relationship_creation():
     assert tr.parties == [0, 1]
 
 
-from aisim.engine.ecs import EntityRegistry
+from aisim.engine.ecs import EntityRegistry, WorldState
+from aisim.components.economy import Economy
+
+
+def test_world_state_create_entity():
+    ws = WorldState()
+    eid = ws.create_entity()
+    assert isinstance(eid, int)
+
+
+def test_world_state_add_and_get_component():
+    ws = WorldState()
+    eid = ws.create_entity()
+    econ = Economy(gdp=25e12, inflation=0.03, unemployment=0.04,
+                   trade_balance=-500e9, debt_to_gdp=1.2)
+    ws.add_component(eid, econ)
+    result = ws.get_component(eid, Economy)
+    assert result.gdp == 25e12
+
+
+def test_world_state_get_missing_component_returns_none():
+    ws = WorldState()
+    eid = ws.create_entity()
+    result = ws.get_component(eid, Economy)
+    assert result is None
+
+
+def test_world_state_query_entities_with_component():
+    ws = WorldState()
+    e1 = ws.create_entity()
+    e2 = ws.create_entity()
+    econ = Economy(gdp=25e12, inflation=0.03, unemployment=0.04,
+                   trade_balance=-500e9, debt_to_gdp=1.2)
+    ws.add_component(e1, econ)
+    results = list(ws.get_entities_with(Economy))
+    assert len(results) == 1
+    assert results[0][0] == e1
 
 
 def test_registry_register_and_lookup():
