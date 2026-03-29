@@ -76,20 +76,35 @@ class FinanceDomain:
                     domain=self.name, trigger="continuous:stock_market_gdp",
                 ))
 
-            # Exchange rate pressured by trade deficit
-            if econ is not None and econ.trade_balance < 0:
-                old_er = fin.exchange_rate_index
-                fin.exchange_rate_index -= 0.00005 * dt
-                fin.exchange_rate_index = max(0.01, min(100.0, fin.exchange_rate_index))
-                if fin.exchange_rate_index != old_er:
+            if econ is not None:
+                # Taylor Rule: r* + inflation + 0.5*(inflation - 2%) + 0.5*output_gap
+                # Simplified: no output gap measurement available
+                target = max(0.0, econ.inflation + 0.5 * (econ.inflation - 0.02) + 0.01)
+                # Smooth adjustment (rho=0.95 per tick)
+                old_ir = fin.interest_rate
+                fin.interest_rate = 0.95 * fin.interest_rate + 0.05 * target
+                fin.interest_rate = max(-0.01, min(0.50, fin.interest_rate))
+                if fin.interest_rate != old_ir:
                     changes.append(StateChange(
                         tick=0.0, entity_id=eid, component="Finance",
-                        field="exchange_rate_index", old_value=old_er, new_value=fin.exchange_rate_index,
-                        domain=self.name, trigger="continuous:exchange_rate_pressure",
+                        field="interest_rate", old_value=old_ir, new_value=fin.interest_rate,
+                        domain=self.name, trigger="continuous:taylor_rule",
                     ))
 
-            # Foreign reserves flow with trade balance
-            if econ is not None:
+                # Trade deficit → exchange rate pressure
+                if econ.trade_balance < 0 and econ.gdp > 0:
+                    deficit_ratio = econ.trade_balance / econ.gdp  # negative
+                    old_er = fin.exchange_rate_index
+                    fin.exchange_rate_index += 0.00005 * deficit_ratio * dt
+                    fin.exchange_rate_index = max(0.01, min(100.0, fin.exchange_rate_index))
+                    if fin.exchange_rate_index != old_er:
+                        changes.append(StateChange(
+                            tick=0.0, entity_id=eid, component="Finance",
+                            field="exchange_rate_index", old_value=old_er, new_value=fin.exchange_rate_index,
+                            domain=self.name, trigger="continuous:exchange_rate_pressure",
+                        ))
+
+                # Foreign reserves flow with trade balance
                 old_fr = fin.foreign_reserves
                 fin.foreign_reserves += econ.trade_balance / 365.0 * dt
                 fin.foreign_reserves = max(0.0, min(10e12, fin.foreign_reserves))
@@ -98,18 +113,6 @@ class FinanceDomain:
                         tick=0.0, entity_id=eid, component="Finance",
                         field="foreign_reserves", old_value=old_fr, new_value=fin.foreign_reserves,
                         domain=self.name, trigger="continuous:reserves_flow",
-                    ))
-
-            # Interest rate adjusts toward inflation target (2%)
-            if econ is not None:
-                old_ir = fin.interest_rate
-                fin.interest_rate += (econ.inflation - 0.02) * 0.0001 * dt
-                fin.interest_rate = max(-0.01, min(0.50, fin.interest_rate))
-                if fin.interest_rate != old_ir:
-                    changes.append(StateChange(
-                        tick=0.0, entity_id=eid, component="Finance",
-                        field="interest_rate", old_value=old_ir, new_value=fin.interest_rate,
-                        domain=self.name, trigger="continuous:rate_inflation_targeting",
                     ))
 
         return changes
