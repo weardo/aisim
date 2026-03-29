@@ -85,7 +85,7 @@ dev = [
 
 [build-system]
 requires = ["setuptools>=68.0"]
-build-backend = "setuptools.backends._legacy:_Backend"
+build-backend = "setuptools.build_meta"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -415,11 +415,8 @@ class WorldState:
             return None
 
     def get_entities_with(self, *component_types: type):
-        """Yield (entity_id, components...) for entities having all given component types."""
-        try:
-            yield from self._world.get_components(*component_types)
-        except StopIteration:
-            return
+        """Yield (entity_id, (components...)) for entities having all given component types."""
+        yield from self._world.get_components(*component_types)
 ```
 
 - [ ] **Step 4: Run tests to verify they pass**
@@ -1046,6 +1043,7 @@ class EconomicsDomain:
     name = "economics"
     owns = [Economy, TradeRelationship]
     reads: list[type] = []
+    event_types = {"sanction_imposed", "trade_deal_signed", "resource_shock"}
     heartbeat_interval = 1.0  # daily
 
     def handle_event(self, event: SimEvent, world: WorldState) -> list[StateChange]:
@@ -1075,6 +1073,25 @@ class EconomicsDomain:
                     trigger=f"event:{event.event_type}",
                     caused_by=event.caused_by,
                 ))
+
+                # Sanctions also reduce trade_balance for the target entity
+                # proportional to the lost trade volume
+                lost_volume = old_volume - tr.volume
+                target_econ = world.get_component(target, Economy)
+                if target_econ is not None:
+                    old_balance = target_econ.trade_balance
+                    target_econ.trade_balance -= lost_volume
+                    changes.append(StateChange(
+                        tick=event.time,
+                        entity_id=target,
+                        component="Economy",
+                        field="trade_balance",
+                        old_value=old_balance,
+                        new_value=target_econ.trade_balance,
+                        domain=self.name,
+                        trigger=f"event:{event.event_type}",
+                        caused_by=event.caused_by,
+                    ))
         return changes
 
     def update_continuous(self, world: WorldState, dt: float, graph: DependencyGraph) -> list[StateChange]:
@@ -1088,18 +1105,21 @@ class EconomicsDomain:
             growth = daily_growth * econ.gdp * dt
 
             # Trade dependency effects from graph
+            # Delta is normalized by upstream GDP so weights stay in a sensible range
             for dep in graph.get_upstream(eid):
                 upstream_id = dep["upstream"]
                 upstream_econ = world.get_component(upstream_id, Economy)
-                if upstream_econ is None:
+                if upstream_econ is None or upstream_econ.gdp == 0:
                     continue
                 tf_name = dep["transfer_function"]
                 tf = TRANSFER_FUNCTIONS.get(tf_name)
                 if tf is None:
                     continue
-                delta = upstream_econ.trade_balance
-                trade_effect = tf(delta, dep["weight"], dt)
-                growth += trade_effect
+                # Normalize: trade_balance as fraction of upstream GDP (-1 to +1 range)
+                normalized_balance = upstream_econ.trade_balance / upstream_econ.gdp
+                trade_effect = tf(normalized_balance, dep["weight"], dt)
+                # Scale effect relative to THIS entity's GDP
+                growth += trade_effect * econ.gdp
 
             econ.gdp = old_gdp + growth
 
@@ -1290,6 +1310,7 @@ class TickProcessor:
         self.bus = bus
         self.domains = domains
         self._last_solved: dict[int, float] = {}  # entity_id → last_solved_at
+        self._last_domain_solve: dict[str, float] = {}  # domain_name → last_solved_at
 
     def process_tick(self, event: SimEvent, current_time: float) -> list[StateChange]:
         """Process a discrete event through all 3 phases."""
@@ -1327,7 +1348,8 @@ class TickProcessor:
                 evt.time = current_time + 1.0  # schedule for NEXT tick
                 self.bus.publish(evt)
 
-        self._update_last_solved(current_time)
+        for domain in self.domains:
+            self._update_last_solved(current_time, domain_name=domain.name)
         return all_changes
 
     def process_heartbeat(self, domain: Domain, current_time: float, dt: float) -> list[StateChange]:
@@ -1342,7 +1364,7 @@ class TickProcessor:
             evt.time = current_time + domain.heartbeat_interval
             self.bus.publish(evt)
 
-        self._update_last_solved(current_time)
+        self._update_last_solved(current_time, domain_name=domain.name)
         return changes
 
     def enforce_bounds(
@@ -1384,12 +1406,13 @@ class TickProcessor:
                     anomalies.append(a)
         return anomalies
 
+    def last_solved_at(self, domain_name: str) -> float | None:
+        """Return the last time this domain's continuous phase was solved."""
+        return self._last_domain_solve.get(domain_name)
+
     def _get_subscriptions(self, domain: Domain) -> set[str]:
-        """Get event types a domain handles (inferred from handle_event)."""
-        # V0.1: hardcoded known event types per domain
-        if domain.name == "economics":
-            return {"sanction_imposed", "trade_deal_signed", "resource_shock"}
-        return set()
+        """Get event types a domain handles."""
+        return getattr(domain, "event_types", set())
 
     def _get_dt(self, current_time: float, entity_ids: set[int]) -> float:
         """Calculate dt for continuous phase based on last solve times."""
@@ -1398,9 +1421,11 @@ class TickProcessor:
         oldest = min(self._last_solved.get(eid, 0.0) for eid in entity_ids)
         return max(current_time - oldest, 0.1)
 
-    def _update_last_solved(self, current_time: float) -> None:
+    def _update_last_solved(self, current_time: float, domain_name: str | None = None) -> None:
         for eid, _ in self.world.get_entities_with(Economy):
             self._last_solved[eid] = current_time
+        if domain_name:
+            self._last_domain_solve[domain_name] = current_time
 ```
 
 - [ ] **Step 4: Run tests to verify they pass**
@@ -1444,20 +1469,36 @@ def test_world_run_produces_state_changes(capsys):
     assert "usa" in captured.out.lower() or "russia" in captured.out.lower()
 
 
-def test_sanction_reduces_russia_gdp():
+def test_sanction_impacts_trade_balance():
     world = World()
     russia_id = world.registry.id_of("russia")
     from aisim.components.economy import Economy
-    initial_gdp = world.state.get_component(russia_id, Economy).gdp
+    initial_balance = world.state.get_component(russia_id, Economy).trade_balance
 
     world.run(ticks=60)  # sanction fires at tick 30
 
-    final_gdp = world.state.get_component(russia_id, Economy).gdp
-    # After heavy sanctions, Russia's GDP should be lower than it would be
-    # with pure baseline growth. Since baseline growth is small (2%/yr),
-    # the sanction effect should drag it down or slow growth significantly.
-    # We just check it ran without errors and GDP changed.
-    assert final_gdp != initial_gdp
+    final_balance = world.state.get_component(russia_id, Economy).trade_balance
+    # Heavy sanctions should reduce Russia's trade balance
+    assert final_balance < initial_balance
+
+
+def test_sanction_affects_gdp_trajectory():
+    """Sanctioned GDP should be lower than unsanctioned GDP."""
+    from aisim.components.economy import Economy
+
+    # Run with sanctions (default)
+    world_sanctioned = World()
+    world_sanctioned.run(ticks=60)
+    russia_id = world_sanctioned.registry.id_of("russia")
+    sanctioned_gdp = world_sanctioned.state.get_component(russia_id, Economy).gdp
+
+    # Baseline growth only: initial GDP * (1 + daily_rate)^60
+    initial_gdp = 1.9e12
+    daily_rate = 0.02 / 365.0
+    baseline_gdp = initial_gdp * (1 + daily_rate) ** 60
+
+    # Sanctioned GDP should be lower than pure baseline growth
+    assert sanctioned_gdp < baseline_gdp
 
 
 def test_world_deterministic():
@@ -1617,6 +1658,10 @@ class World:
         self._print_changes(event.time, changes, event=event)
 
     def _handle_heartbeat(self, domain, current_time: float, dt: float) -> None:
+        # Skip if this domain already processed at this time (e.g., via an event tick)
+        last = self.processor.last_solved_at(domain.name)
+        if last is not None and last >= current_time:
+            return
         changes = self.processor.process_heartbeat(domain, current_time, dt)
         if changes:
             self._print_changes(current_time, changes)
