@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+from aisim.components.economy import Economy, ECONOMY_BOUNDS
+from aisim.engine.ecs import WorldState
+from aisim.engine.event_bus import EventBus, SimEvent, StateChange
+from aisim.engine.graph import DependencyGraph
+from aisim.domains.base import Domain
+
+_BOUNDS_REGISTRY: dict[type, dict[str, tuple[float, float]]] = {}
+
+
+def register_bounds(component_type: type, bounds: dict[str, tuple[float, float]]) -> None:
+    _BOUNDS_REGISTRY[component_type] = bounds
+
+
+register_bounds(Economy, ECONOMY_BOUNDS)
+
+
+class TickProcessor:
+    """Orchestrates the 3-phase tick: discrete -> continuous -> resolution."""
+
+    def __init__(self, world: WorldState, graph: DependencyGraph,
+                 bus: EventBus, domains: list[Domain]) -> None:
+        self.world = world
+        self.graph = graph
+        self.bus = bus
+        self.domains = domains
+        self._last_solved: dict[int, float] = {}
+        self._last_domain_solve: dict[str, float] = {}
+
+    def process_tick(self, event: SimEvent, current_time: float) -> list[StateChange]:
+        all_changes: list[StateChange] = []
+
+        # Phase 1: DISCRETE
+        for domain in self.domains:
+            if event.event_type in self._get_subscriptions(domain):
+                changes = domain.handle_event(event, self.world)
+                for c in changes:
+                    c.tick = current_time
+                all_changes.extend(changes)
+
+        # Phase 2: CONTINUOUS
+        affected_entities = set()
+        for change in all_changes:
+            for dep in self.graph.get_affected(change.entity_id):
+                affected_entities.add(dep["downstream"])
+
+        for domain in self.domains:
+            dt = self._get_dt(current_time, affected_entities)
+            continuous_changes = domain.update_continuous(self.world, dt=dt, graph=self.graph)
+            for c in continuous_changes:
+                c.tick = current_time
+            all_changes.extend(continuous_changes)
+
+        # Phase 3: RESOLUTION
+        all_changes.extend(self._enforce_all_bounds(current_time))
+
+        for domain in self.domains:
+            new_events = domain.check_thresholds(self.world)
+            for evt in new_events:
+                evt.time = current_time + 1.0
+                self.bus.publish(evt)
+
+        for domain in self.domains:
+            self._update_last_solved(current_time, domain_name=domain.name)
+        return all_changes
+
+    def process_heartbeat(self, domain: Domain, current_time: float, dt: float) -> list[StateChange]:
+        changes = domain.update_continuous(self.world, dt=dt, graph=self.graph)
+        for c in changes:
+            c.tick = current_time
+        changes.extend(self._enforce_all_bounds(current_time))
+
+        new_events = domain.check_thresholds(self.world)
+        for evt in new_events:
+            evt.time = current_time + domain.heartbeat_interval
+            self.bus.publish(evt)
+
+        self._update_last_solved(current_time, domain_name=domain.name)
+        return changes
+
+    def last_solved_at(self, domain_name: str) -> float | None:
+        return self._last_domain_solve.get(domain_name)
+
+    def enforce_bounds(self, entity_id: int, component_type: type,
+                       bounds: dict[str, tuple[float, float]]) -> list[StateChange]:
+        component = self.world.get_component(entity_id, component_type)
+        if component is None:
+            return []
+        anomalies: list[StateChange] = []
+        for field_name, (lo, hi) in bounds.items():
+            value = getattr(component, field_name, None)
+            if value is None or not isinstance(value, (int, float)):
+                continue
+            if value < lo:
+                setattr(component, field_name, lo)
+                anomalies.append(StateChange(
+                    tick=0.0, entity_id=entity_id,
+                    component=component_type.__name__, field=field_name,
+                    old_value=value, new_value=lo,
+                    domain="engine", trigger="bounds:clamped",
+                ))
+            elif value > hi:
+                setattr(component, field_name, hi)
+                anomalies.append(StateChange(
+                    tick=0.0, entity_id=entity_id,
+                    component=component_type.__name__, field=field_name,
+                    old_value=value, new_value=hi,
+                    domain="engine", trigger="bounds:clamped",
+                ))
+        return anomalies
+
+    def _enforce_all_bounds(self, current_time: float) -> list[StateChange]:
+        anomalies: list[StateChange] = []
+        for component_type, bounds in _BOUNDS_REGISTRY.items():
+            for eid, (_comp,) in self.world.get_entities_with(component_type):
+                for a in self.enforce_bounds(eid, component_type, bounds):
+                    a.tick = current_time
+                    anomalies.append(a)
+        return anomalies
+
+    def _get_subscriptions(self, domain: Domain) -> set[str]:
+        return getattr(domain, "event_types", set())
+
+    def _get_dt(self, current_time: float, entity_ids: set[int]) -> float:
+        if not entity_ids or not self._last_solved:
+            return 1.0
+        oldest = min(self._last_solved.get(eid, 0.0) for eid in entity_ids)
+        return max(current_time - oldest, 0.1)
+
+    def _update_last_solved(self, current_time: float, domain_name: str | None = None) -> None:
+        for eid, _ in self.world.get_entities_with(Economy):
+            self._last_solved[eid] = current_time
+        if domain_name:
+            self._last_domain_solve[domain_name] = current_time
