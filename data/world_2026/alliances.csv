@@ -1,4 +1,10 @@
 members,type,strength,binding
-usa;eu,military,0.9,true
-usa;eu,economic,0.85,true
-china;russia,political,0.6,false
+usa;uk;france;germany;italy;canada;spain;netherlands;poland;turkey;norway;belgium,military,0.90,true
+germany;france;italy;spain;netherlands;belgium;poland;sweden,economic,0.85,true
+usa;uk;canada;australia,political,0.92,true
+brazil;russia;india;china;south_africa,economic,0.55,false
+china;russia;india,political,0.50,false
+usa;japan,military,0.88,true
+usa;south_korea,military,0.86,true
+usa;israel,military,0.82,true
+saudi_arabia;uae,economic,0.72,true
