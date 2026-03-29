@@ -7,3 +7,11 @@ class TradeRelationship:
     volume: float
     tariff_rate: float
     dependency_score: float
+
+
+@dataclass
+class Alliance:
+    members: list[int]
+    alliance_type: str
+    strength: float
+    binding: bool

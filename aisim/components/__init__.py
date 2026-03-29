@@ -1,4 +1,11 @@
 from aisim.components.economy import Economy, ECONOMY_BOUNDS
-from aisim.components.relationships import TradeRelationship
+from aisim.components.relationships import TradeRelationship, Alliance
+from aisim.components.diplomacy import Diplomacy, DIPLOMACY_BOUNDS
+from aisim.components.behavior import BehaviorProfile, BEHAVIOR_BOUNDS
 
-__all__ = ["Economy", "ECONOMY_BOUNDS", "TradeRelationship"]
+__all__ = [
+    "Economy", "ECONOMY_BOUNDS",
+    "TradeRelationship", "Alliance",
+    "Diplomacy", "DIPLOMACY_BOUNDS",
+    "BehaviorProfile", "BEHAVIOR_BOUNDS",
+]

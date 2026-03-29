@@ -15,6 +15,9 @@ def register_bounds(component_type: type, bounds: dict[str, tuple[float, float]]
 
 register_bounds(Economy, ECONOMY_BOUNDS)
 
+from aisim.components.behavior import BehaviorProfile, BEHAVIOR_BOUNDS
+register_bounds(BehaviorProfile, BEHAVIOR_BOUNDS)
+
 
 class TickProcessor:
     """Orchestrates the 3-phase tick: discrete -> continuous -> resolution."""
