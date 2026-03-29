@@ -1,101 +1,168 @@
 from __future__ import annotations
 
+import csv
+import os
+
+from aisim.components.behavior import BehaviorProfile
 from aisim.components.economy import Economy
+from aisim.components.diplomacy import Diplomacy
 from aisim.components.relationships import TradeRelationship
+from aisim.data.loader import load_nations, load_trade, load_alliances, load_profiles
 from aisim.domains.economics import EconomicsDomain
+from aisim.domains.geopolitics import GeopoliticsDomain
 from aisim.engine.clock import SimulationClock
 from aisim.engine.ecs import EntityRegistry, WorldState
 from aisim.engine.event_bus import EventBus, SimEvent
 from aisim.engine.graph import DependencyGraph
 from aisim.engine.propagation import TickProcessor
+from aisim.output import CSVRecorder
+from aisim.scenario import Scenario
 
 
 class World:
-    """Top-level simulation setup and run loop for V0.1."""
+    """Data-driven simulation world loaded from a YAML scenario."""
 
-    def __init__(self) -> None:
+    def __init__(self, scenario: Scenario, output_path: str | None = None) -> None:
+        self.scenario = scenario
         self.registry = EntityRegistry()
         self.state = WorldState()
         self.clock = SimulationClock()
         self.bus = EventBus()
         self.graph = DependencyGraph()
-        self.economics = EconomicsDomain()
-        self.domains = [self.economics]
 
-        self._setup_entities()
-        self._setup_dependencies()
-        self._setup_events()
+        self.economics = EconomicsDomain()
+        self.geopolitics = GeopoliticsDomain()
+        self.domains = [self.economics, self.geopolitics]
+
+        self._recorder: CSVRecorder | None = None
+        if output_path is not None:
+            self._recorder = CSVRecorder(output_path)
+
+        # Track which entity names are nations (not trade/alliance entities)
+        self._nation_names: list[str] = []
+
+        self._load_data()
+        self._apply_overrides()
+        self._schedule_events()
+        self._schedule_heartbeats()
 
         self.processor = TickProcessor(
             world=self.state, graph=self.graph,
             bus=self.bus, domains=self.domains,
         )
 
-    def _setup_entities(self) -> None:
-        usa_id = self.registry.register("usa")
-        self.state.create_entity(
-            Economy(gdp=25e12, inflation=0.03, unemployment=0.04,
-                    trade_balance=-500e9, debt_to_gdp=1.2),
-            entity_id=usa_id,
-        )
+    @classmethod
+    def from_scenario(cls, path: str, output_path: str | None = None) -> World:
+        scenario = Scenario.load(path)
+        return cls(scenario, output_path=output_path)
 
-        russia_id = self.registry.register("russia")
-        self.state.create_entity(
-            Economy(gdp=1.9e12, inflation=0.06, unemployment=0.05,
-                    trade_balance=100e9, debt_to_gdp=0.2),
-            entity_id=russia_id,
-        )
+    @property
+    def nation_names(self) -> list[str]:
+        return list(self._nation_names)
 
-        trade_id = self.registry.register("usa_russia_trade")
-        self.state.create_entity(
-            TradeRelationship(parties=[usa_id, russia_id], volume=30e9,
-                              tariff_rate=0.05, dependency_score=0.01),
-            entity_id=trade_id,
-        )
+    def _load_data(self) -> None:
+        base = self.scenario.base_data
 
-    def _setup_dependencies(self) -> None:
-        usa = self.registry.id_of("usa")
-        russia = self.registry.id_of("russia")
+        nations_path = os.path.join(base, "nations.csv")
+        load_nations(nations_path, self.registry, self.state)
 
-        self.graph.add_dependency(
-            upstream=russia, downstream=usa,
-            dep_type="trade_dependency", weight=0.002,
-            component_read="Economy.trade_balance",
-            component_write="Economy.gdp",
-            transfer_function="proportional",
-        )
-        self.graph.add_dependency(
-            upstream=usa, downstream=russia,
-            dep_type="trade_dependency", weight=0.05,
-            component_read="Economy.trade_balance",
-            component_write="Economy.gdp",
-            transfer_function="proportional",
-        )
+        # Record nation names before loading trade/alliance entities
+        with open(nations_path) as f:
+            for row in csv.DictReader(f):
+                self._nation_names.append(row["name"])
 
-    def _setup_events(self) -> None:
-        usa = self.registry.id_of("usa")
-        russia = self.registry.id_of("russia")
+        trade_path = os.path.join(base, "trade.csv")
+        load_trade(trade_path, self.registry, self.state)
+        self._build_trade_graph(trade_path)
 
-        sanction = SimEvent(
-            time=30.0, priority=1, event_type="sanction_imposed",
-            source=usa, target=russia,
-            payload={"severity": "heavy", "sectors": ["energy", "finance"]},
-            caused_by=[],
-        )
+        alliances_path = os.path.join(base, "alliances.csv")
+        load_alliances(alliances_path, self.registry, self.state)
 
-        self.clock.schedule(
-            sanction.time, priority=sanction.priority,
-            callback=lambda t: self._handle_scheduled_event(sanction),
-        )
+        profiles_path = os.path.join(base, "profiles.csv")
+        load_profiles(profiles_path, self.registry, self.state)
 
-        for day in range(1, 366):
+    def _build_trade_graph(self, trade_path: str) -> None:
+        with open(trade_path) as f:
+            for row in csv.DictReader(f):
+                a_id = self.registry.id_of(row["party_a"])
+                b_id = self.registry.id_of(row["party_b"])
+                weight = float(row["dependency_score"])
+
+                # Both directions: changes in a affect b and vice versa
+                self.graph.add_dependency(
+                    upstream=a_id, downstream=b_id,
+                    dep_type="trade_dependency", weight=weight,
+                    component_read="Economy.trade_balance",
+                    component_write="Economy.gdp",
+                    transfer_function="proportional",
+                )
+                self.graph.add_dependency(
+                    upstream=b_id, downstream=a_id,
+                    dep_type="trade_dependency", weight=weight,
+                    component_read="Economy.trade_balance",
+                    component_write="Economy.gdp",
+                    transfer_function="proportional",
+                )
+
+    def _apply_overrides(self) -> None:
+        for entity_name, fields in self.scenario.overrides.items():
+            eid = self.registry.id_of(entity_name)
+            for dotted_field, value in fields.items():
+                component_name, field_name = dotted_field.split(".", 1)
+                component_map = {
+                    "economy": Economy,
+                    "behavior": BehaviorProfile,
+                    "diplomacy": Diplomacy,
+                }
+                comp_type = component_map.get(component_name.lower())
+                if comp_type is None:
+                    continue
+                comp = self.state.get_component(eid, comp_type)
+                if comp is not None:
+                    setattr(comp, field_name, value)
+
+    def _schedule_events(self) -> None:
+        for event_def in self.scenario.events:
+            source_id = self.registry.id_of(event_def["source"])
+            target_id = self.registry.id_of(event_def["target"])
+            tick = float(event_def["tick"])
+            event = SimEvent(
+                time=tick, priority=1,
+                event_type=event_def["type"],
+                source=source_id, target=target_id,
+                payload=event_def.get("payload", {}),
+                caused_by=[],
+            )
+            self.clock.schedule(
+                tick, priority=1,
+                callback=lambda t, e=event: self._handle_scheduled_event(e),
+            )
+
+    def _schedule_heartbeats(self) -> None:
+        duration = self.scenario.duration_ticks
+
+        # Economics: daily heartbeat
+        for day in range(1, duration + 1):
             self.clock.schedule(
                 float(day), priority=2,
-                callback=lambda t, d=day: self._handle_heartbeat(self.economics, t, dt=1.0),
+                callback=lambda t, d=day: self._handle_heartbeat(
+                    self.economics, t, dt=1.0),
             )
+
+        # Geopolitics: weekly heartbeat (every 7 days)
+        day = 7
+        while day <= duration:
+            self.clock.schedule(
+                float(day), priority=2,
+                callback=lambda t, d=day: self._handle_heartbeat(
+                    self.geopolitics, t, dt=7.0),
+            )
+            day += 7
 
     def _handle_scheduled_event(self, event: SimEvent) -> None:
         changes = self.processor.process_tick(event, current_time=event.time)
+        if self._recorder is not None:
+            self._recorder.record_many(changes)
         self._print_changes(event.time, changes, event=event)
 
     def _handle_heartbeat(self, domain, current_time: float, dt: float) -> None:
@@ -103,32 +170,41 @@ class World:
         if last is not None and last >= current_time:
             return
         changes = self.processor.process_heartbeat(domain, current_time, dt)
+        if self._recorder is not None:
+            self._recorder.record_many(changes)
         if changes:
             self._print_changes(current_time, changes)
 
     def _print_changes(self, time: float, changes, event: SimEvent | None = None) -> None:
         if event:
             source_name = self.registry.name_of(event.source)
-            target_name = self.registry.name_of(event.target) if event.target is not None else "global"
-            print(f"\n[Day {time:.0f}] EVENT: {event.event_type} | {source_name} -> {target_name}")
+            target_name = (self.registry.name_of(event.target)
+                           if event.target is not None else "global")
+            print(f"\n[Day {time:.0f}] EVENT: {event.event_type} | "
+                  f"{source_name} -> {target_name}")
             print(f"  Payload: {event.payload}")
 
         for c in changes:
-            entity_name = self.registry.name_of(c.entity_id)
+            try:
+                entity_name = self.registry.name_of(c.entity_id)
+            except KeyError:
+                entity_name = str(c.entity_id)
             if isinstance(c.old_value, float) and isinstance(c.new_value, float):
                 delta = c.new_value - c.old_value
                 direction = "+" if delta > 0 else ""
                 if abs(c.old_value) > 1e6:
                     print(f"  {entity_name}.{c.component}.{c.field}: "
-                          f"{c.old_value:.2e} -> {c.new_value:.2e} ({direction}{delta:.2e}) "
-                          f"[{c.trigger}]")
+                          f"{c.old_value:.2e} -> {c.new_value:.2e} "
+                          f"({direction}{delta:.2e}) [{c.trigger}]")
                 else:
                     print(f"  {entity_name}.{c.component}.{c.field}: "
-                          f"{c.old_value:.4f} -> {c.new_value:.4f} ({direction}{delta:.4f}) "
-                          f"[{c.trigger}]")
+                          f"{c.old_value:.4f} -> {c.new_value:.4f} "
+                          f"({direction}{delta:.4f}) [{c.trigger}]")
             else:
                 print(f"  {entity_name}.{c.component}.{c.field}: "
                       f"{c.old_value} -> {c.new_value} [{c.trigger}]")
 
-    def run(self, ticks: int = 365) -> None:
-        self.clock.advance_to(float(ticks))
+    def run(self) -> None:
+        self.clock.advance_to(float(self.scenario.duration_ticks))
+        if self._recorder is not None:
+            self._recorder.close()
