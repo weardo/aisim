@@ -68,7 +68,7 @@ class World:
         if output_path is not None:
             self._recorder = CSVRecorder(output_path)
 
-        self.provenance = ProvenanceStore(memory_depth=100, parquet_dir=parquet_dir, flush_threshold=500)
+        self.provenance = ProvenanceStore(memory_depth=100_000, parquet_dir=parquet_dir, flush_threshold=500)
         self.anomaly_detector = AnomalyDetector()
         self.volatility = VolatilityTracker()
         self.quiet = False

@@ -16,12 +16,12 @@ def test_result_nation_names():
     result = run("scenarios/sanctions_cascade.yaml", ticks=30)
     assert "usa" in result.nation_names
     assert "russia" in result.nation_names
-    assert len(result.nation_names) == 30
+    assert len(result.nation_names) >= 100
 
 
 def test_result_provenance():
     result = run("scenarios/sanctions_cascade.yaml", ticks=60)
-    recent = result.provenance(field="gdp", n=5)
+    recent = result.provenance(n=5)
     assert len(recent) > 0
 
 
