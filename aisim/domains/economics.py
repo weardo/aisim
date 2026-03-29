@@ -2,6 +2,14 @@ from __future__ import annotations
 
 from aisim.components.economy import Economy
 from aisim.components.relationships import TradeRelationship
+from aisim.components.military import Military
+from aisim.components.energy import Energy
+from aisim.components.social import Social
+from aisim.components.technology import Technology
+from aisim.components.finance import Finance
+from aisim.components.climate import Climate
+from aisim.components.regulatory import Regulatory
+from aisim.components.demographics import Demographics
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent, StateChange
 from aisim.engine.graph import DependencyGraph, TRANSFER_FUNCTIONS
@@ -18,7 +26,7 @@ _BASE_GROWTH_RATE = 0.02  # 2% per year
 class EconomicsDomain:
     name = "economics"
     owns = [Economy, TradeRelationship]
-    reads: list[type] = []
+    reads: list[type] = [Military, Energy, Social, Technology, Finance, Climate, Regulatory, Demographics]
     event_types = {"sanction_imposed", "trade_deal_signed", "resource_shock"}
     heartbeat_interval = 1.0
 
@@ -82,6 +90,71 @@ class EconomicsDomain:
                 normalized_balance = upstream_econ.trade_balance / upstream_econ.gdp
                 trade_effect = tf(normalized_balance, dep["weight"], dt)
                 growth += trade_effect * econ.gdp
+
+            # === CROSS-DOMAIN GDP EFFECTS ===
+            cross_domain = 0.0
+
+            # 1. Military spending drag (Dunne-Tian: -0.2pp per 1pp above 2%)
+            mil = world.get_component(eid, Military)
+            if mil is not None:
+                excess_spending = max(mil.spending_gdp_ratio - 0.02, 0)
+                cross_domain -= 0.002 * excess_spending * econ.gdp * dt / 365.0
+                # War GDP drag (-1% per active conflict)
+                if mil.active_conflicts > 0:
+                    cross_domain -= 0.01 * mil.active_conflicts * econ.gdp * dt / 365.0
+
+            # 2. Energy price effect on inflation (IMF: +0.3pp per 10% price rise)
+            energy = world.get_component(eid, Energy)
+            if energy is not None and energy.energy_price_index > 1.0:
+                econ.inflation += 0.003 * (energy.energy_price_index - 1.0) * dt / 365.0
+
+            # 3. Social unrest drag (Alesina-Perotti: -2% per 1.0 unrest)
+            social = world.get_component(eid, Social)
+            if social is not None:
+                cross_domain -= 0.02 * social.unrest_level * econ.gdp * dt / 365.0
+                # Stability drag (Barro: -3% when stability < 0.5)
+                if social.stability_index < 0.5:
+                    cross_domain -= 0.03 * (0.5 - social.stability_index) * econ.gdp * dt / 365.0
+
+            # 4. Technology boost (Griliches: 0.15 R&D elasticity)
+            tech = world.get_component(eid, Technology)
+            if tech is not None:
+                cross_domain += 0.15 * tech.innovation_index * tech.rd_spending_gdp * econ.gdp * dt / 365.0
+                # Digital infrastructure boost
+                cross_domain += 0.001 * tech.digital_infrastructure * econ.gdp * dt / 365.0
+
+            # 5. Interest rate drag (IS-LM: -0.4pp per 1pp real rate above 1%)
+            finance = world.get_component(eid, Finance)
+            if finance is not None:
+                real_rate = finance.interest_rate - econ.inflation
+                if real_rate > 0.01:
+                    cross_domain -= 0.004 * (real_rate - 0.01) * econ.gdp * dt / 365.0
+
+            # 6. Climate disaster drag (DICE: -0.5% per 1.0 risk)
+            climate = world.get_component(eid, Climate)
+            if climate is not None:
+                cross_domain -= 0.005 * climate.disaster_risk * econ.gdp * dt / 365.0
+
+            # 7. Corruption drag (Mauro: -0.5pp when corrupt)
+            reg = world.get_component(eid, Regulatory)
+            if reg is not None:
+                if reg.corruption_index < 0.5:
+                    cross_domain -= 0.005 * (0.5 - reg.corruption_index) * econ.gdp * dt / 365.0
+                # Business freedom boost
+                cross_domain += 0.005 * reg.business_freedom * econ.gdp * dt / 365.0
+
+            # 8. Demographics (Solow labor force + aging drag)
+            demo = world.get_component(eid, Demographics)
+            if demo is not None:
+                cross_domain += 0.5 * demo.growth_rate * econ.gdp * dt / 365.0
+                if demo.median_age > 40:
+                    cross_domain -= 0.001 * (demo.median_age - 40) * econ.gdp * dt / 365.0
+
+            # Scale guard: max 1% GDP change per day from cross-domain effects
+            max_effect = 0.01 * econ.gdp
+            cross_domain = max(-max_effect, min(max_effect, cross_domain))
+
+            growth += cross_domain
 
             econ.gdp = old_gdp + growth
 
