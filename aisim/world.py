@@ -10,12 +10,22 @@ from aisim.components.behavior import BehaviorProfile
 from aisim.components.economy import Economy
 from aisim.components.diplomacy import Diplomacy
 from aisim.components.relationships import TradeRelationship
-from aisim.data.loader import load_nations, load_trade, load_alliances, load_profiles, load_military, load_demographics, load_technology
+from aisim.data.loader import (
+    load_nations, load_trade, load_alliances, load_profiles,
+    load_military, load_demographics, load_technology,
+    load_energy, load_climate, load_social, load_media, load_regulatory, load_finance,
+)
 from aisim.domains.economics import EconomicsDomain
 from aisim.domains.geopolitics import GeopoliticsDomain
 from aisim.domains.military import MilitaryDomain
 from aisim.domains.demographics import DemographicsDomain
 from aisim.domains.technology import TechnologyDomain
+from aisim.domains.energy import EnergyDomain
+from aisim.domains.climate import ClimateDomain
+from aisim.domains.social import SocialDomain
+from aisim.domains.media import MediaDomain
+from aisim.domains.regulatory import RegulatoryDomain
+from aisim.domains.finance import FinanceDomain
 from aisim.components.military import Military
 from aisim.engine.clock import SimulationClock
 from aisim.engine.ecs import EntityRegistry, WorldState
@@ -43,7 +53,16 @@ class World:
         self.military = MilitaryDomain()
         self.demographics = DemographicsDomain()
         self.technology = TechnologyDomain()
-        self.domains = [self.economics, self.geopolitics, self.military, self.demographics, self.technology]
+        self.energy = EnergyDomain()
+        self.climate = ClimateDomain()
+        self.social = SocialDomain()
+        self.media = MediaDomain()
+        self.regulatory = RegulatoryDomain()
+        self.finance = FinanceDomain()
+        self.domains = [
+            self.economics, self.geopolitics, self.military, self.demographics, self.technology,
+            self.energy, self.climate, self.social, self.media, self.regulatory, self.finance,
+        ]
 
         self._recorder: CSVRecorder | None = None
         if output_path is not None:
@@ -109,6 +128,30 @@ class World:
         technology_path = os.path.join(base, "technology.csv")
         if os.path.exists(technology_path):
             load_technology(technology_path, self.registry, self.state)
+
+        energy_path = os.path.join(base, "energy.csv")
+        if os.path.exists(energy_path):
+            load_energy(energy_path, self.registry, self.state)
+
+        climate_path = os.path.join(base, "climate.csv")
+        if os.path.exists(climate_path):
+            load_climate(climate_path, self.registry, self.state)
+
+        social_path = os.path.join(base, "social.csv")
+        if os.path.exists(social_path):
+            load_social(social_path, self.registry, self.state)
+
+        media_path = os.path.join(base, "media.csv")
+        if os.path.exists(media_path):
+            load_media(media_path, self.registry, self.state)
+
+        regulatory_path = os.path.join(base, "regulatory.csv")
+        if os.path.exists(regulatory_path):
+            load_regulatory(regulatory_path, self.registry, self.state)
+
+        finance_path = os.path.join(base, "finance.csv")
+        if os.path.exists(finance_path):
+            load_finance(finance_path, self.registry, self.state)
 
     def _build_trade_graph(self, trade_path: str) -> None:
         with open(trade_path) as f:
@@ -221,6 +264,66 @@ class World:
                     self.technology, t, dt=30.0),
             )
             day += 30
+
+        # Energy: weekly heartbeat (every 7 days, offset by 3)
+        day = 3
+        while day <= duration:
+            self.clock.schedule(
+                float(day), priority=2,
+                callback=lambda t, d=day: self._handle_heartbeat(
+                    self.energy, t, dt=7.0),
+            )
+            day += 7
+
+        # Climate: seasonal heartbeat (every 90 days)
+        day = 90
+        while day <= duration:
+            self.clock.schedule(
+                float(day), priority=2,
+                callback=lambda t, d=day: self._handle_heartbeat(
+                    self.climate, t, dt=90.0),
+            )
+            day += 90
+
+        # Social: biweekly heartbeat (every 14 days, offset by 5)
+        day = 5
+        while day <= duration:
+            self.clock.schedule(
+                float(day), priority=2,
+                callback=lambda t, d=day: self._handle_heartbeat(
+                    self.social, t, dt=14.0),
+            )
+            day += 14
+
+        # Media: biweekly heartbeat (every 14 days, offset by 12)
+        day = 12
+        while day <= duration:
+            self.clock.schedule(
+                float(day), priority=2,
+                callback=lambda t, d=day: self._handle_heartbeat(
+                    self.media, t, dt=14.0),
+            )
+            day += 14
+
+        # Regulatory: monthly heartbeat (every 30 days, offset by 20)
+        day = 20
+        while day <= duration:
+            self.clock.schedule(
+                float(day), priority=2,
+                callback=lambda t, d=day: self._handle_heartbeat(
+                    self.regulatory, t, dt=30.0),
+            )
+            day += 30
+
+        # Finance: weekly heartbeat (every 7 days, offset by 5)
+        day = 5
+        while day <= duration:
+            self.clock.schedule(
+                float(day), priority=2,
+                callback=lambda t, d=day: self._handle_heartbeat(
+                    self.finance, t, dt=7.0),
+            )
+            day += 7
 
     def _record_analysis(self, changes, current_time: float) -> None:
         self.provenance.record_many(changes)

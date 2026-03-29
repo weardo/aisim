@@ -84,10 +84,18 @@ def _apply_perturbation(world: World, eid: int, comp_field: str, perturbation: f
     from aisim.components.diplomacy import Diplomacy
     from aisim.components.military import Military
     from aisim.components.demographics import Demographics
+    from aisim.components.energy import Energy
+    from aisim.components.climate import Climate
+    from aisim.components.social import Social
+    from aisim.components.media import Media
+    from aisim.components.regulatory import Regulatory
+    from aisim.components.finance import Finance
 
     comp_map = {
         "behavior": BehaviorProfile, "economy": Economy, "diplomacy": Diplomacy,
         "military": Military, "demographics": Demographics,
+        "energy": Energy, "climate": Climate, "social": Social,
+        "media": Media, "regulatory": Regulatory, "finance": Finance,
     }
     comp_type = comp_map.get(comp_name)
     if comp_type is None:

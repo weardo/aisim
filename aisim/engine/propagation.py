@@ -27,6 +27,24 @@ register_bounds(Demographics, DEMOGRAPHICS_BOUNDS)
 from aisim.components.technology import Technology, TECHNOLOGY_BOUNDS
 register_bounds(Technology, TECHNOLOGY_BOUNDS)
 
+from aisim.components.energy import Energy, ENERGY_BOUNDS
+register_bounds(Energy, ENERGY_BOUNDS)
+
+from aisim.components.climate import Climate, CLIMATE_BOUNDS
+register_bounds(Climate, CLIMATE_BOUNDS)
+
+from aisim.components.social import Social, SOCIAL_BOUNDS
+register_bounds(Social, SOCIAL_BOUNDS)
+
+from aisim.components.media import Media, MEDIA_BOUNDS
+register_bounds(Media, MEDIA_BOUNDS)
+
+from aisim.components.regulatory import Regulatory, REGULATORY_BOUNDS
+register_bounds(Regulatory, REGULATORY_BOUNDS)
+
+from aisim.components.finance import Finance, FINANCE_BOUNDS
+register_bounds(Finance, FINANCE_BOUNDS)
+
 
 class TickProcessor:
     """Orchestrates the 3-phase tick: discrete -> continuous -> resolution."""

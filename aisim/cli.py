@@ -31,6 +31,9 @@ def _cmd_run(args) -> None:
     from aisim.components.economy import Economy
     from aisim.components.demographics import Demographics
     from aisim.components.technology import Technology
+    from aisim.components.energy import Energy
+    from aisim.components.social import Social
+    from aisim.components.finance import Finance
 
     world = World.from_scenario(
         args.scenario,
@@ -70,6 +73,16 @@ def _cmd_run(args) -> None:
         tech = world.state.get_component(eid, Technology)
         if tech:
             print(f"  Innovation:    {tech.innovation_index:.2f}")
+        energy = world.state.get_component(eid, Energy)
+        if energy:
+            print(f"  Renewable:     {energy.renewable_share:.0%}")
+        social = world.state.get_component(eid, Social)
+        if social:
+            print(f"  Stability:     {social.stability_index:.2f}")
+            print(f"  Unrest:        {social.unrest_level:.2f}")
+        finance = world.state.get_component(eid, Finance)
+        if finance:
+            print(f"  Interest Rate: {finance.interest_rate:.2%}")
 
     top = world.volatility.get_top(n=5)
     if top:

@@ -6,6 +6,12 @@ from aisim.components.behavior import BehaviorProfile
 from aisim.components.demographics import Demographics
 from aisim.components.diplomacy import Diplomacy
 from aisim.components.economy import Economy
+from aisim.components.energy import Energy
+from aisim.components.climate import Climate
+from aisim.components.social import Social
+from aisim.components.media import Media
+from aisim.components.regulatory import Regulatory
+from aisim.components.finance import Finance
 from aisim.components.military import Military
 from aisim.components.relationships import Alliance, TradeRelationship
 from aisim.components.technology import Technology
@@ -121,4 +127,77 @@ def load_technology(path: str, registry: EntityRegistry, world: WorldState) -> N
                 rd_spending_gdp=float(row["rd_spending_gdp"]),
                 digital_infrastructure=float(row["digital_infrastructure"]),
                 tech_workforce_ratio=float(row["tech_workforce_ratio"]),
+            ))
+
+
+def load_energy(path: str, registry: EntityRegistry, world: WorldState) -> None:
+    with open(path) as f:
+        for row in csv.DictReader(f):
+            eid = registry.id_of(row["name"])
+            world.add_component(eid, Energy(
+                oil_production=float(row["oil_production"]),
+                oil_reserves=float(row["oil_reserves"]),
+                renewable_share=float(row["renewable_share"]),
+                energy_independence=float(row["energy_independence"]),
+                energy_price_index=float(row["energy_price_index"]),
+            ))
+
+
+def load_climate(path: str, registry: EntityRegistry, world: WorldState) -> None:
+    with open(path) as f:
+        for row in csv.DictReader(f):
+            eid = registry.id_of(row["name"])
+            world.add_component(eid, Climate(
+                co2_emissions=float(row["co2_emissions"]),
+                temperature_anomaly=float(row["temperature_anomaly"]),
+                disaster_risk=float(row["disaster_risk"]),
+                green_policy_score=float(row["green_policy_score"]),
+            ))
+
+
+def load_social(path: str, registry: EntityRegistry, world: WorldState) -> None:
+    with open(path) as f:
+        for row in csv.DictReader(f):
+            eid = registry.id_of(row["name"])
+            world.add_component(eid, Social(
+                stability_index=float(row["stability_index"]),
+                public_trust=float(row["public_trust"]),
+                inequality_gini=float(row["inequality_gini"]),
+                unrest_level=float(row["unrest_level"]),
+            ))
+
+
+def load_media(path: str, registry: EntityRegistry, world: WorldState) -> None:
+    with open(path) as f:
+        for row in csv.DictReader(f):
+            eid = registry.id_of(row["name"])
+            world.add_component(eid, Media(
+                press_freedom=float(row["press_freedom"]),
+                disinformation_level=float(row["disinformation_level"]),
+                internet_penetration=float(row["internet_penetration"]),
+                state_media_control=float(row["state_media_control"]),
+            ))
+
+
+def load_regulatory(path: str, registry: EntityRegistry, world: WorldState) -> None:
+    with open(path) as f:
+        for row in csv.DictReader(f):
+            eid = registry.id_of(row["name"])
+            world.add_component(eid, Regulatory(
+                business_freedom=float(row["business_freedom"]),
+                trade_openness=float(row["trade_openness"]),
+                regulatory_quality=float(row["regulatory_quality"]),
+                corruption_index=float(row["corruption_index"]),
+            ))
+
+
+def load_finance(path: str, registry: EntityRegistry, world: WorldState) -> None:
+    with open(path) as f:
+        for row in csv.DictReader(f):
+            eid = registry.id_of(row["name"])
+            world.add_component(eid, Finance(
+                interest_rate=float(row["interest_rate"]),
+                exchange_rate_index=float(row["exchange_rate_index"]),
+                stock_market_index=float(row["stock_market_index"]),
+                foreign_reserves=float(row["foreign_reserves"]),
             ))

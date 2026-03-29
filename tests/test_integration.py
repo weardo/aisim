@@ -160,3 +160,34 @@ def test_demographics_data_loaded():
     assert demo is not None
     assert demo.population == 1440000000
     assert demo.growth_rate == 0.008
+
+
+def test_all_domains_loaded():
+    """Verify all 11 domains produce data for USA."""
+    from aisim.components.energy import Energy
+    from aisim.components.climate import Climate
+    from aisim.components.social import Social
+    from aisim.components.media import Media
+    from aisim.components.regulatory import Regulatory
+    from aisim.components.finance import Finance
+    world = World.from_scenario("scenarios/baseline.yaml")
+    usa_id = world.registry.id_of("usa")
+    assert world.state.get_component(usa_id, Energy) is not None
+    assert world.state.get_component(usa_id, Climate) is not None
+    assert world.state.get_component(usa_id, Social) is not None
+    assert world.state.get_component(usa_id, Media) is not None
+    assert world.state.get_component(usa_id, Regulatory) is not None
+    assert world.state.get_component(usa_id, Finance) is not None
+
+
+def test_eleven_domain_simulation():
+    """Full simulation with all 11 domains running."""
+    from aisim.components.economy import Economy
+    world = World.from_scenario("scenarios/sanctions_cascade.yaml")
+    world.quiet = True
+    world.scenario.duration_ticks = 60
+    world.run()
+    for name in ["usa", "russia", "china"]:
+        eid = world.registry.id_of(name)
+        econ = world.state.get_component(eid, Economy)
+        assert econ.gdp > 0
