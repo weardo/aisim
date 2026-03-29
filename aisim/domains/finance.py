@@ -1,0 +1,143 @@
+from __future__ import annotations
+
+from aisim.components.finance import Finance
+from aisim.components.economy import Economy
+from aisim.engine.ecs import WorldState
+from aisim.engine.event_bus import SimEvent, StateChange
+from aisim.engine.graph import DependencyGraph
+
+
+class FinanceDomain:
+    name = "finance"
+    owns = [Finance]
+    reads = [Economy]
+    event_types = {"rate_hike", "rate_cut", "currency_crisis", "market_crash"}
+    heartbeat_interval = 7.0
+
+    def handle_event(self, event: SimEvent, world: WorldState) -> list[StateChange]:
+        changes: list[StateChange] = []
+
+        fin = world.get_component(event.source, Finance)
+        if fin is None:
+            return changes
+
+        if event.event_type == "rate_hike":
+            old = fin.interest_rate
+            fin.interest_rate = min(fin.interest_rate + event.payload.get("amount", 0.0025), 0.50)
+            changes.append(StateChange(
+                tick=event.time, entity_id=event.source, component="Finance",
+                field="interest_rate", old_value=old, new_value=fin.interest_rate,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+
+        elif event.event_type == "rate_cut":
+            old = fin.interest_rate
+            fin.interest_rate = max(fin.interest_rate - event.payload.get("amount", 0.0025), -0.01)
+            changes.append(StateChange(
+                tick=event.time, entity_id=event.source, component="Finance",
+                field="interest_rate", old_value=old, new_value=fin.interest_rate,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+
+        elif event.event_type == "market_crash":
+            old = fin.stock_market_index
+            fin.stock_market_index = max(fin.stock_market_index * 0.8, 0.01)
+            changes.append(StateChange(
+                tick=event.time, entity_id=event.source, component="Finance",
+                field="stock_market_index", old_value=old, new_value=fin.stock_market_index,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+
+        return changes
+
+    def update_continuous(self, world: WorldState, dt: float, graph: DependencyGraph) -> list[StateChange]:
+        changes: list[StateChange] = []
+
+        for eid, (fin,) in world.get_entities_with(Finance):
+            econ = world.get_component(eid, Economy)
+
+            # Stock market tracks GDP growth
+            old_smi = fin.stock_market_index
+            if econ is not None:
+                if econ.gdp > 0:
+                    fin.stock_market_index += 0.0002 * dt
+                else:
+                    fin.stock_market_index -= 0.0003 * dt
+            else:
+                fin.stock_market_index += 0.0002 * dt
+            fin.stock_market_index = max(0.01, min(10.0, fin.stock_market_index))
+            if fin.stock_market_index != old_smi:
+                changes.append(StateChange(
+                    tick=0.0, entity_id=eid, component="Finance",
+                    field="stock_market_index", old_value=old_smi, new_value=fin.stock_market_index,
+                    domain=self.name, trigger="continuous:stock_market_gdp",
+                ))
+
+            # Exchange rate pressured by trade deficit
+            if econ is not None and econ.trade_balance < 0:
+                old_er = fin.exchange_rate_index
+                fin.exchange_rate_index -= 0.00005 * dt
+                fin.exchange_rate_index = max(0.01, min(100.0, fin.exchange_rate_index))
+                if fin.exchange_rate_index != old_er:
+                    changes.append(StateChange(
+                        tick=0.0, entity_id=eid, component="Finance",
+                        field="exchange_rate_index", old_value=old_er, new_value=fin.exchange_rate_index,
+                        domain=self.name, trigger="continuous:exchange_rate_pressure",
+                    ))
+
+            # Foreign reserves flow with trade balance
+            if econ is not None:
+                old_fr = fin.foreign_reserves
+                fin.foreign_reserves += econ.trade_balance / 365.0 * dt
+                fin.foreign_reserves = max(0.0, min(10e12, fin.foreign_reserves))
+                if fin.foreign_reserves != old_fr:
+                    changes.append(StateChange(
+                        tick=0.0, entity_id=eid, component="Finance",
+                        field="foreign_reserves", old_value=old_fr, new_value=fin.foreign_reserves,
+                        domain=self.name, trigger="continuous:reserves_flow",
+                    ))
+
+            # Interest rate adjusts toward inflation target (2%)
+            if econ is not None:
+                old_ir = fin.interest_rate
+                fin.interest_rate += (econ.inflation - 0.02) * 0.0001 * dt
+                fin.interest_rate = max(-0.01, min(0.50, fin.interest_rate))
+                if fin.interest_rate != old_ir:
+                    changes.append(StateChange(
+                        tick=0.0, entity_id=eid, component="Finance",
+                        field="interest_rate", old_value=old_ir, new_value=fin.interest_rate,
+                        domain=self.name, trigger="continuous:rate_inflation_targeting",
+                    ))
+
+        return changes
+
+    def check_thresholds(self, world: WorldState) -> list[SimEvent]:
+        events: list[SimEvent] = []
+        for eid, (fin,) in world.get_entities_with(Finance):
+            econ = world.get_component(eid, Economy)
+
+            # Currency crisis: reserves < 1 month of imports
+            if econ is not None and econ.trade_balance < 0:
+                monthly_imports = abs(econ.trade_balance) / 12.0
+                if monthly_imports > 0 and fin.foreign_reserves < monthly_imports:
+                    events.append(SimEvent(
+                        time=0.0, priority=1, event_type="currency_crisis",
+                        source=eid, target=None,
+                        payload={"foreign_reserves": fin.foreign_reserves,
+                                 "monthly_imports": monthly_imports},
+                        caused_by=[],
+                    ))
+
+            # Cascading market crash
+            if fin.stock_market_index < 0.5:
+                events.append(SimEvent(
+                    time=0.0, priority=1, event_type="market_crash",
+                    source=eid, target=None,
+                    payload={"stock_market_index": fin.stock_market_index},
+                    caused_by=[],
+                ))
+
+        return events
