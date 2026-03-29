@@ -30,6 +30,7 @@ def _cmd_run(args) -> None:
     from aisim.world import World
     from aisim.components.economy import Economy
     from aisim.components.demographics import Demographics
+    from aisim.components.technology import Technology
 
     world = World.from_scenario(
         args.scenario,
@@ -66,6 +67,9 @@ def _cmd_run(args) -> None:
         if demo:
             print(f"  Population:    {demo.population:.0f}")
             print(f"  Growth Rate:   {demo.growth_rate:.2%}")
+        tech = world.state.get_component(eid, Technology)
+        if tech:
+            print(f"  Innovation:    {tech.innovation_index:.2f}")
 
     top = world.volatility.get_top(n=5)
     if top:

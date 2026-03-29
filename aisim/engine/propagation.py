@@ -24,6 +24,9 @@ register_bounds(Military, MILITARY_BOUNDS)
 from aisim.components.demographics import Demographics, DEMOGRAPHICS_BOUNDS
 register_bounds(Demographics, DEMOGRAPHICS_BOUNDS)
 
+from aisim.components.technology import Technology, TECHNOLOGY_BOUNDS
+register_bounds(Technology, TECHNOLOGY_BOUNDS)
+
 
 class TickProcessor:
     """Orchestrates the 3-phase tick: discrete -> continuous -> resolution."""

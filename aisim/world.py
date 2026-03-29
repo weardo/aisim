@@ -10,11 +10,12 @@ from aisim.components.behavior import BehaviorProfile
 from aisim.components.economy import Economy
 from aisim.components.diplomacy import Diplomacy
 from aisim.components.relationships import TradeRelationship
-from aisim.data.loader import load_nations, load_trade, load_alliances, load_profiles, load_military, load_demographics
+from aisim.data.loader import load_nations, load_trade, load_alliances, load_profiles, load_military, load_demographics, load_technology
 from aisim.domains.economics import EconomicsDomain
 from aisim.domains.geopolitics import GeopoliticsDomain
 from aisim.domains.military import MilitaryDomain
 from aisim.domains.demographics import DemographicsDomain
+from aisim.domains.technology import TechnologyDomain
 from aisim.components.military import Military
 from aisim.engine.clock import SimulationClock
 from aisim.engine.ecs import EntityRegistry, WorldState
@@ -41,7 +42,8 @@ class World:
         self.geopolitics = GeopoliticsDomain()
         self.military = MilitaryDomain()
         self.demographics = DemographicsDomain()
-        self.domains = [self.economics, self.geopolitics, self.military, self.demographics]
+        self.technology = TechnologyDomain()
+        self.domains = [self.economics, self.geopolitics, self.military, self.demographics, self.technology]
 
         self._recorder: CSVRecorder | None = None
         if output_path is not None:
@@ -103,6 +105,10 @@ class World:
         demographics_path = os.path.join(base, "demographics.csv")
         if os.path.exists(demographics_path):
             load_demographics(demographics_path, self.registry, self.state)
+
+        technology_path = os.path.join(base, "technology.csv")
+        if os.path.exists(technology_path):
+            load_technology(technology_path, self.registry, self.state)
 
     def _build_trade_graph(self, trade_path: str) -> None:
         with open(trade_path) as f:
@@ -203,6 +209,16 @@ class World:
                 float(day), priority=2,
                 callback=lambda t, d=day: self._handle_heartbeat(
                     self.demographics, t, dt=30.0),
+            )
+            day += 30
+
+        # Technology: monthly heartbeat (every 30 days, offset by 15 days to spread load)
+        day = 15
+        while day <= duration:
+            self.clock.schedule(
+                float(day), priority=2,
+                callback=lambda t, d=day: self._handle_heartbeat(
+                    self.technology, t, dt=30.0),
             )
             day += 30
 

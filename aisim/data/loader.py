@@ -8,6 +8,7 @@ from aisim.components.diplomacy import Diplomacy
 from aisim.components.economy import Economy
 from aisim.components.military import Military
 from aisim.components.relationships import Alliance, TradeRelationship
+from aisim.components.technology import Technology
 from aisim.engine.ecs import EntityRegistry, WorldState
 
 
@@ -108,4 +109,16 @@ def load_demographics(path: str, registry: EntityRegistry, world: WorldState) ->
                 growth_rate=float(row["growth_rate"]),
                 median_age=float(row["median_age"]),
                 urbanization=float(row["urbanization"]),
+            ))
+
+
+def load_technology(path: str, registry: EntityRegistry, world: WorldState) -> None:
+    with open(path) as f:
+        for row in csv.DictReader(f):
+            eid = registry.id_of(row["name"])
+            world.add_component(eid, Technology(
+                innovation_index=float(row["innovation_index"]),
+                rd_spending_gdp=float(row["rd_spending_gdp"]),
+                digital_infrastructure=float(row["digital_infrastructure"]),
+                tech_workforce_ratio=float(row["tech_workforce_ratio"]),
             ))

@@ -10,6 +10,7 @@ from aisim.components.diplomacy import Diplomacy
 from aisim.components.behavior import BehaviorProfile
 from aisim.components.military import Military
 from aisim.components.demographics import Demographics
+from aisim.components.technology import Technology
 from aisim.engine.event_bus import StateChange
 from aisim.world import World
 from aisim.analysis.sensitivity import sensitivity_analysis, SensitivityReport
@@ -25,7 +26,7 @@ class EntityResult:
         comp_name, field_name = path.split(".", 1)
         comp_map = {
             "economy": Economy, "diplomacy": Diplomacy, "behavior": BehaviorProfile,
-            "military": Military, "demographics": Demographics,
+            "military": Military, "demographics": Demographics, "technology": Technology,
         }
         comp_type = comp_map.get(comp_name)
         if comp_type is None:
