@@ -14,6 +14,8 @@ def main(argv: list[str] | None = None) -> None:
     run_parser.add_argument("--output", "-o", help="Path for CSV output")
     run_parser.add_argument("--parquet-dir", help="Directory for Parquet provenance output")
     run_parser.add_argument("--quiet", "-q", action="store_true", help="Suppress per-tick output")
+    run_parser.add_argument("--sensitivity", help="Run sensitivity analysis on parameter")
+    run_parser.add_argument("--runs", type=int, default=10, help="Number of Monte Carlo runs")
 
     args = parser.parse_args(argv)
 
@@ -69,6 +71,17 @@ def _cmd_run(args) -> None:
             except KeyError:
                 name = f"entity_{eid}"
             print(f"  {name}: {score:.3f}")
+
+    if args.sensitivity:
+        from aisim.analysis.sensitivity import sensitivity_analysis
+        print(f"\nRunning sensitivity analysis on {args.sensitivity}...")
+        report = sensitivity_analysis(
+            scenario_path=args.scenario,
+            parameter=args.sensitivity,
+            n_runs=args.runs,
+            ticks=world.scenario.duration_ticks,
+        )
+        print(report.summary())
 
     world.close()
     if args.output:
