@@ -1,0 +1,31 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import yaml
+
+
+@dataclass
+class Scenario:
+    name: str
+    start_date: str
+    duration_ticks: int
+    base_data: str
+    events: list[dict[str, Any]] = field(default_factory=list)
+    overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
+    outputs: list[dict[str, Any]] = field(default_factory=list)
+
+    @classmethod
+    def load(cls, path: str) -> Scenario:
+        with open(path) as f:
+            data = yaml.safe_load(f)
+        return cls(
+            name=data["name"],
+            start_date=data.get("start_date", "2026-01-01"),
+            duration_ticks=data.get("duration_ticks", 365),
+            base_data=data.get("base_data", "data/world_2026"),
+            events=data.get("events", []),
+            overrides=data.get("overrides", {}),
+            outputs=data.get("outputs", []),
+        )

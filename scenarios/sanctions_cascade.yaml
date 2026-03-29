@@ -1,0 +1,37 @@
+name: "Russia Sanctions Cascade"
+start_date: "2026-01-01"
+duration_ticks: 365
+base_data: "data/world_2026"
+
+overrides:
+  russia:
+    behavior.aggression: 0.7
+
+events:
+  - tick: 30
+    type: "sanction_imposed"
+    source: "usa"
+    target: "russia"
+    payload:
+      severity: "heavy"
+      sectors: ["energy", "finance", "technology"]
+
+  - tick: 45
+    type: "sanction_imposed"
+    source: "eu"
+    target: "russia"
+    payload:
+      severity: "moderate"
+      sectors: ["energy"]
+
+outputs:
+  - entity: "russia"
+    fields: ["economy.gdp", "economy.trade_balance"]
+  - entity: "usa"
+    fields: ["economy.gdp"]
+  - entity: "eu"
+    fields: ["economy.gdp", "economy.inflation"]
+  - entity: "china"
+    fields: ["economy.gdp", "economy.trade_balance"]
+  - entity: "india"
+    fields: ["economy.gdp"]
