@@ -121,12 +121,12 @@ class EnergyDomain:
                     caused_by=[],
                 ))
 
-            # Low reserves warning: less than 10 years of production remaining
-            if energy.oil_production > 0:
+            # Low reserves warning: only for significant producers (>500k bpd)
+            if energy.oil_production > 500000:
                 years_remaining = energy.oil_reserves / (energy.oil_production * 365)
                 if years_remaining < 10.0 and eid not in self._warned_reserves:
                     self._warned_reserves.add(eid)
-                    logger.warning(
+                    logger.debug(
                         "Entity %d has only %.1f years of oil reserves remaining",
                         eid, years_remaining,
                     )
