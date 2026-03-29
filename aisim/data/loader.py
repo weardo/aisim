@@ -5,6 +5,7 @@ import csv
 from aisim.components.behavior import BehaviorProfile
 from aisim.components.diplomacy import Diplomacy
 from aisim.components.economy import Economy
+from aisim.components.military import Military
 from aisim.components.relationships import Alliance, TradeRelationship
 from aisim.engine.ecs import EntityRegistry, WorldState
 
@@ -81,4 +82,17 @@ def load_profiles(path: str, registry: EntityRegistry, world: WorldState) -> Non
                 risk_tolerance=float(row["risk_tolerance"]),
                 cooperation_bias=float(row["cooperation_bias"]),
                 economic_priority=float(row["economic_priority"]),
+            ))
+
+
+def load_military(path: str, registry: EntityRegistry, world: WorldState) -> None:
+    with open(path) as f:
+        for row in csv.DictReader(f):
+            eid = registry.id_of(row["name"])
+            world.add_component(eid, Military(
+                strength=float(row["strength"]),
+                readiness=float(row["readiness"]),
+                spending_gdp_ratio=float(row["spending_gdp_ratio"]),
+                active_conflicts=int(row["active_conflicts"]),
+                nuclear_capable=row["nuclear_capable"].lower() == "true",
             ))

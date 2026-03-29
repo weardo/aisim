@@ -18,6 +18,9 @@ register_bounds(Economy, ECONOMY_BOUNDS)
 from aisim.components.behavior import BehaviorProfile, BEHAVIOR_BOUNDS
 register_bounds(BehaviorProfile, BEHAVIOR_BOUNDS)
 
+from aisim.components.military import Military, MILITARY_BOUNDS
+register_bounds(Military, MILITARY_BOUNDS)
+
 
 class TickProcessor:
     """Orchestrates the 3-phase tick: discrete -> continuous -> resolution."""

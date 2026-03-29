@@ -1,0 +1,42 @@
+name: "Russia-Ukraine Proxy Conflict"
+start_date: "2026-01-01"
+duration_ticks: 365
+base_data: "data/world_2026"
+
+events:
+  - tick: 1
+    type: "war_declared"
+    source: "russia"
+    target: "usa"
+    payload:
+      proxy: true
+      theater: "eastern_europe"
+
+  - tick: 30
+    type: "sanction_imposed"
+    source: "usa"
+    target: "russia"
+    payload:
+      severity: "heavy"
+      sectors: ["energy", "finance", "technology"]
+
+  - tick: 45
+    type: "sanction_imposed"
+    source: "germany"
+    target: "russia"
+    payload:
+      severity: "moderate"
+      sectors: ["energy"]
+
+  - tick: 180
+    type: "military_buildup"
+    source: "china"
+    target: null
+    payload:
+      reason: "regional_posturing"
+
+outputs:
+  - entity: "russia"
+    fields: ["economy.gdp", "military.strength", "military.readiness"]
+  - entity: "usa"
+    fields: ["economy.gdp", "military.strength"]

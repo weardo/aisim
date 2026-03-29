@@ -140,3 +140,13 @@ def test_calibration_short_run():
     report = compute_calibration(simulated, actual)
     # After 30 days, USA GDP drift should be modest
     assert report.get_drift("usa", "gdp") < 0.50
+
+
+def test_military_data_loaded():
+    from aisim.components.military import Military
+    world = World.from_scenario("scenarios/baseline.yaml")
+    usa_id = world.registry.id_of("usa")
+    mil = world.state.get_component(usa_id, Military)
+    assert mil is not None
+    assert mil.strength == 0.95
+    assert mil.nuclear_capable is True

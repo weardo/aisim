@@ -10,9 +10,11 @@ from aisim.components.behavior import BehaviorProfile
 from aisim.components.economy import Economy
 from aisim.components.diplomacy import Diplomacy
 from aisim.components.relationships import TradeRelationship
-from aisim.data.loader import load_nations, load_trade, load_alliances, load_profiles
+from aisim.data.loader import load_nations, load_trade, load_alliances, load_profiles, load_military
 from aisim.domains.economics import EconomicsDomain
 from aisim.domains.geopolitics import GeopoliticsDomain
+from aisim.domains.military import MilitaryDomain
+from aisim.components.military import Military
 from aisim.engine.clock import SimulationClock
 from aisim.engine.ecs import EntityRegistry, WorldState
 from aisim.engine.event_bus import EventBus, SimEvent
@@ -36,7 +38,8 @@ class World:
 
         self.economics = EconomicsDomain()
         self.geopolitics = GeopoliticsDomain()
-        self.domains = [self.economics, self.geopolitics]
+        self.military = MilitaryDomain()
+        self.domains = [self.economics, self.geopolitics, self.military]
 
         self._recorder: CSVRecorder | None = None
         if output_path is not None:
@@ -91,6 +94,10 @@ class World:
         profiles_path = os.path.join(base, "profiles.csv")
         load_profiles(profiles_path, self.registry, self.state)
 
+        military_path = os.path.join(base, "military.csv")
+        if os.path.exists(military_path):
+            load_military(military_path, self.registry, self.state)
+
     def _build_trade_graph(self, trade_path: str) -> None:
         with open(trade_path) as f:
             for row in csv.DictReader(f):
@@ -136,7 +143,8 @@ class World:
     def _schedule_events(self) -> None:
         for event_def in self.scenario.events:
             source_id = self.registry.id_of(event_def["source"])
-            target_id = self.registry.id_of(event_def["target"])
+            raw_target = event_def.get("target")
+            target_id = self.registry.id_of(raw_target) if raw_target is not None else None
             tick = float(event_def["tick"])
             event = SimEvent(
                 time=tick, priority=1,
@@ -168,6 +176,16 @@ class World:
                 float(day), priority=2,
                 callback=lambda t, d=day: self._handle_heartbeat(
                     self.geopolitics, t, dt=7.0),
+            )
+            day += 7
+
+        # Military: weekly heartbeat (every 7 days)
+        day = 7
+        while day <= duration:
+            self.clock.schedule(
+                float(day), priority=2,
+                callback=lambda t, d=day: self._handle_heartbeat(
+                    self.military, t, dt=7.0),
             )
             day += 7
 
