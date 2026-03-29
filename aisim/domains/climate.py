@@ -86,6 +86,22 @@ class ClimateDomain:
                         domain=self.name, trigger="continuous:green_policy_reduction",
                     ))
 
+            # Renewable share reduces emissions
+            energy = world.get_component(eid, Energy)
+            if energy is not None:
+                old_emissions = climate.co2_emissions
+                # Higher renewable share = lower emission growth
+                climate.co2_emissions = max(
+                    climate.co2_emissions * (1 - 0.003 * energy.renewable_share * dt / 90.0),
+                    0.0,
+                )
+                if climate.co2_emissions != old_emissions:
+                    changes.append(StateChange(
+                        tick=0.0, entity_id=eid, component="Climate",
+                        field="co2_emissions", old_value=old_emissions, new_value=climate.co2_emissions,
+                        domain=self.name, trigger="continuous:renewable_reduces_emissions",
+                    ))
+
             # Disaster risk increases slowly with temperature anomaly
             if climate.disaster_risk < 1.0:
                 old_risk = climate.disaster_risk

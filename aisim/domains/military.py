@@ -4,6 +4,7 @@ from aisim.components.military import Military
 from aisim.components.diplomacy import Diplomacy
 from aisim.components.behavior import BehaviorProfile
 from aisim.components.economy import Economy
+from aisim.components.technology import Technology
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent, StateChange
 from aisim.engine.graph import DependencyGraph
@@ -12,7 +13,7 @@ from aisim.engine.graph import DependencyGraph
 class MilitaryDomain:
     name = "military"
     owns = [Military]
-    reads = [Economy, Diplomacy, BehaviorProfile]
+    reads = [Economy, Diplomacy, BehaviorProfile, Technology]
     event_types = {"war_declared", "ceasefire", "military_buildup"}
     heartbeat_interval = 7.0
 
@@ -121,6 +122,19 @@ class MilitaryDomain:
                         field="strength", old_value=old, new_value=mil.strength,
                         domain=self.name, trigger="continuous:war_attrition",
                     ))
+
+            # Tech innovation boosts military strength
+            tech = world.get_component(eid, Technology)
+            if tech is not None:
+                old = mil.strength
+                mil.strength = min(mil.strength + 0.0001 * tech.innovation_index * dt, 1.0)
+                if mil.strength != old:
+                    changes.append(StateChange(
+                        tick=0.0, entity_id=eid, component="Military",
+                        field="strength", old_value=old, new_value=mil.strength,
+                        domain=self.name, trigger="continuous:tech_boosts_strength",
+                    ))
+
         return changes
 
     def check_thresholds(self, world: WorldState) -> list[SimEvent]:

@@ -3,6 +3,7 @@ from __future__ import annotations
 from aisim.components.diplomacy import Diplomacy
 from aisim.components.behavior import BehaviorProfile
 from aisim.components.economy import Economy
+from aisim.components.military import Military
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent, StateChange
 from aisim.engine.graph import DependencyGraph
@@ -14,7 +15,7 @@ _TENSION_DECAY_RATE = 0.02  # per day
 class GeopoliticsDomain:
     name = "geopolitics"
     owns = [Diplomacy]
-    reads = [Economy, BehaviorProfile]
+    reads = [Economy, BehaviorProfile, Military]
     event_types = {"sanction_imposed", "war_declared", "treaty_signed"}
     heartbeat_interval = 7.0
 
@@ -68,6 +69,26 @@ class GeopoliticsDomain:
                         old_value=old_tension, new_value=new_tension,
                         domain=self.name, trigger="continuous:tension_decay",
                     ))
+
+            # Military strength provides deterrence (faster tension decay)
+            mil = world.get_component(eid, Military)
+            if mil is not None and mil.strength > 0.5:
+                # Strong nations' tensions decay faster
+                for other_id in list(diplo.diplomatic_tension.keys()):
+                    old_tension = diplo.diplomatic_tension[other_id]
+                    bonus_decay = mil.strength * 0.005 * dt
+                    diplo.diplomatic_tension[other_id] = max(
+                        diplo.diplomatic_tension[other_id] - bonus_decay, 0.0
+                    )
+                    new_tension = diplo.diplomatic_tension[other_id]
+                    if new_tension != old_tension:
+                        changes.append(StateChange(
+                            tick=0.0, entity_id=eid,
+                            component="Diplomacy", field="diplomatic_tension",
+                            old_value=old_tension, new_value=new_tension,
+                            domain=self.name, trigger="continuous:deterrence_decay",
+                        ))
+
         return changes
 
     def check_thresholds(self, world: WorldState) -> list[SimEvent]:
