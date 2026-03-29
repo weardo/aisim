@@ -5,7 +5,7 @@ base_data: "data/world_2026"
 
 overrides:
   russia:
-    behavior.aggression: 0.7
+    behavior.aggression: 0.8
 
 events:
   - tick: 30
@@ -18,7 +18,7 @@ events:
 
   - tick: 45
     type: "sanction_imposed"
-    source: "eu"
+    source: "germany"
     target: "russia"
     payload:
       severity: "moderate"
@@ -29,9 +29,9 @@ outputs:
     fields: ["economy.gdp", "economy.trade_balance"]
   - entity: "usa"
     fields: ["economy.gdp"]
-  - entity: "eu"
-    fields: ["economy.gdp", "economy.inflation"]
   - entity: "china"
     fields: ["economy.gdp", "economy.trade_balance"]
+  - entity: "germany"
+    fields: ["economy.gdp"]
   - entity: "india"
     fields: ["economy.gdp"]

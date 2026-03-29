@@ -1,0 +1,12 @@
+name: "Baseline (no events)"
+start_date: "2026-01-01"
+duration_ticks: 365
+base_data: "data/world_2026"
+events: []
+outputs:
+  - entity: "usa"
+    fields: ["economy.gdp"]
+  - entity: "china"
+    fields: ["economy.gdp"]
+  - entity: "russia"
+    fields: ["economy.gdp"]
