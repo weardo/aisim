@@ -150,3 +150,13 @@ def test_military_data_loaded():
     assert mil is not None
     assert mil.strength == 0.95
     assert mil.nuclear_capable is True
+
+
+def test_demographics_data_loaded():
+    from aisim.components.demographics import Demographics
+    world = World.from_scenario("scenarios/baseline.yaml")
+    india_id = world.registry.id_of("india")
+    demo = world.state.get_component(india_id, Demographics)
+    assert demo is not None
+    assert demo.population == 1440000000
+    assert demo.growth_rate == 0.008

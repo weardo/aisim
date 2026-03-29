@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 
 from aisim.components.behavior import BehaviorProfile
+from aisim.components.demographics import Demographics
 from aisim.components.diplomacy import Diplomacy
 from aisim.components.economy import Economy
 from aisim.components.military import Military
@@ -95,4 +96,16 @@ def load_military(path: str, registry: EntityRegistry, world: WorldState) -> Non
                 spending_gdp_ratio=float(row["spending_gdp_ratio"]),
                 active_conflicts=int(row["active_conflicts"]),
                 nuclear_capable=row["nuclear_capable"].lower() == "true",
+            ))
+
+
+def load_demographics(path: str, registry: EntityRegistry, world: WorldState) -> None:
+    with open(path) as f:
+        for row in csv.DictReader(f):
+            eid = registry.id_of(row["name"])
+            world.add_component(eid, Demographics(
+                population=float(row["population"]),
+                growth_rate=float(row["growth_rate"]),
+                median_age=float(row["median_age"]),
+                urbanization=float(row["urbanization"]),
             ))

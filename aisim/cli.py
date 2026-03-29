@@ -29,6 +29,7 @@ def main(argv: list[str] | None = None) -> None:
 def _cmd_run(args) -> None:
     from aisim.world import World
     from aisim.components.economy import Economy
+    from aisim.components.demographics import Demographics
 
     world = World.from_scenario(
         args.scenario,
@@ -61,6 +62,10 @@ def _cmd_run(args) -> None:
             print(f"  Inflation:     {econ.inflation:.2%}")
             print(f"  Unemployment:  {econ.unemployment:.2%}")
             print(f"  Trade Balance: ${econ.trade_balance:.2e}")
+        demo = world.state.get_component(eid, Demographics)
+        if demo:
+            print(f"  Population:    {demo.population:.0f}")
+            print(f"  Growth Rate:   {demo.growth_rate:.2%}")
 
     top = world.volatility.get_top(n=5)
     if top:

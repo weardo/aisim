@@ -10,10 +10,11 @@ from aisim.components.behavior import BehaviorProfile
 from aisim.components.economy import Economy
 from aisim.components.diplomacy import Diplomacy
 from aisim.components.relationships import TradeRelationship
-from aisim.data.loader import load_nations, load_trade, load_alliances, load_profiles, load_military
+from aisim.data.loader import load_nations, load_trade, load_alliances, load_profiles, load_military, load_demographics
 from aisim.domains.economics import EconomicsDomain
 from aisim.domains.geopolitics import GeopoliticsDomain
 from aisim.domains.military import MilitaryDomain
+from aisim.domains.demographics import DemographicsDomain
 from aisim.components.military import Military
 from aisim.engine.clock import SimulationClock
 from aisim.engine.ecs import EntityRegistry, WorldState
@@ -39,7 +40,8 @@ class World:
         self.economics = EconomicsDomain()
         self.geopolitics = GeopoliticsDomain()
         self.military = MilitaryDomain()
-        self.domains = [self.economics, self.geopolitics, self.military]
+        self.demographics = DemographicsDomain()
+        self.domains = [self.economics, self.geopolitics, self.military, self.demographics]
 
         self._recorder: CSVRecorder | None = None
         if output_path is not None:
@@ -97,6 +99,10 @@ class World:
         military_path = os.path.join(base, "military.csv")
         if os.path.exists(military_path):
             load_military(military_path, self.registry, self.state)
+
+        demographics_path = os.path.join(base, "demographics.csv")
+        if os.path.exists(demographics_path):
+            load_demographics(demographics_path, self.registry, self.state)
 
     def _build_trade_graph(self, trade_path: str) -> None:
         with open(trade_path) as f:
@@ -188,6 +194,16 @@ class World:
                     self.military, t, dt=7.0),
             )
             day += 7
+
+        # Demographics: monthly heartbeat (every 30 days)
+        day = 30
+        while day <= duration:
+            self.clock.schedule(
+                float(day), priority=2,
+                callback=lambda t, d=day: self._handle_heartbeat(
+                    self.demographics, t, dt=30.0),
+            )
+            day += 30
 
     def _record_analysis(self, changes, current_time: float) -> None:
         self.provenance.record_many(changes)
