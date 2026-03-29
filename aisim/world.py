@@ -96,7 +96,9 @@ class World:
             for row in csv.DictReader(f):
                 a_id = self.registry.id_of(row["party_a"])
                 b_id = self.registry.id_of(row["party_b"])
-                weight = float(row["dependency_score"])
+                # Annualize: dependency_score is a yearly impact fraction,
+                # but we tick daily, so divide by 365 to prevent exponential blowup
+                weight = float(row["dependency_score"]) / 365.0
 
                 # Both directions: changes in a affect b and vice versa
                 self.graph.add_dependency(
@@ -104,14 +106,14 @@ class World:
                     dep_type="trade_dependency", weight=weight,
                     component_read="Economy.trade_balance",
                     component_write="Economy.gdp",
-                    transfer_function="proportional",
+                    transfer_function="linear_dampened",
                 )
                 self.graph.add_dependency(
                     upstream=b_id, downstream=a_id,
                     dep_type="trade_dependency", weight=weight,
                     component_read="Economy.trade_balance",
                     component_write="Economy.gdp",
-                    transfer_function="proportional",
+                    transfer_function="linear_dampened",
                 )
 
     def _apply_overrides(self) -> None:
