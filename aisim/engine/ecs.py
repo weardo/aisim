@@ -52,7 +52,7 @@ class EntityRegistry:
     def __init__(self) -> None:
         self._name_to_id: dict[str, int] = {}
         self._id_to_name: dict[int, str] = {}
-        self._next_id: int = 0
+        self._next_id: int = 1  # esper v3.x assigns entity IDs starting at 1
 
     def register(self, name: str) -> int:
         if name in self._name_to_id:
