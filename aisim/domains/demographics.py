@@ -69,9 +69,10 @@ class DemographicsDomain:
             demo.population += demo.population * (demo.growth_rate / 365.0) * dt
 
             # War causes additional population loss
+            # Rate: ~0.05% annual loss per conflict (0.000005/day * 365 ≈ 0.18% with dampening)
             mil = world.get_component(eid, Military)
             if mil is not None and mil.active_conflicts > 0:
-                demo.population -= demo.population * 0.0001 * dt * mil.active_conflicts
+                demo.population -= demo.population * 0.000005 * dt * mil.active_conflicts
 
             if demo.population != old_pop:
                 changes.append(StateChange(

@@ -109,9 +109,10 @@ class World:
             for row in csv.DictReader(f):
                 a_id = self.registry.id_of(row["party_a"])
                 b_id = self.registry.id_of(row["party_b"])
-                # Annualize: dependency_score is a yearly impact fraction,
-                # but we tick daily, so divide by 365 to prevent exponential blowup
-                weight = float(row["dependency_score"]) / 365.0
+                # Annualize and attenuate: dependency_score is a yearly impact fraction
+                # Divide by 365 (daily ticks) and further by 10 (each nation has ~10
+                # trade partners, effects are additive, so individual weights must be small)
+                weight = float(row["dependency_score"]) / 3650.0
 
                 # Both directions: changes in a affect b and vice versa
                 self.graph.add_dependency(

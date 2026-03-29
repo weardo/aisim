@@ -8,6 +8,8 @@ from typing import Any
 from aisim.components.economy import Economy
 from aisim.components.diplomacy import Diplomacy
 from aisim.components.behavior import BehaviorProfile
+from aisim.components.military import Military
+from aisim.components.demographics import Demographics
 from aisim.engine.event_bus import StateChange
 from aisim.world import World
 from aisim.analysis.sensitivity import sensitivity_analysis, SensitivityReport
@@ -21,7 +23,10 @@ class EntityResult:
 
     def field(self, path: str) -> Any:
         comp_name, field_name = path.split(".", 1)
-        comp_map = {"economy": Economy, "diplomacy": Diplomacy, "behavior": BehaviorProfile}
+        comp_map = {
+            "economy": Economy, "diplomacy": Diplomacy, "behavior": BehaviorProfile,
+            "military": Military, "demographics": Demographics,
+        }
         comp_type = comp_map.get(comp_name)
         if comp_type is None:
             return None
