@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 
@@ -18,10 +19,21 @@ def main(argv: list[str] | None = None) -> None:
     run_parser.add_argument("--runs", type=int, default=10, help="Number of Monte Carlo runs")
     run_parser.add_argument("--coefficients", help="Path to coefficients YAML file")
 
+    cal_parser = subparsers.add_parser("calibrate", help="Auto-calibrate coefficients against target data")
+    cal_parser.add_argument("scenario", help="Path to replay scenario YAML")
+    cal_parser.add_argument("--target", required=True, help="Path to target data directory (e.g., data/world_2026)")
+    cal_parser.add_argument("--ticks", type=int, default=None, help="Override duration")
+    cal_parser.add_argument("--sensitivity-samples", type=int, default=30, help="Sensitivity sweep samples")
+    cal_parser.add_argument("--optimize-calls", type=int, default=50, help="Optimization iterations")
+    cal_parser.add_argument("--top-k", type=int, default=8, help="Number of coefficients to optimize")
+    cal_parser.add_argument("--output", "-o", default="calibration", help="Output directory")
+
     args = parser.parse_args(argv)
 
     if args.command == "run":
         _cmd_run(args)
+    elif args.command == "calibrate":
+        _cmd_calibrate(args)
     else:
         parser.print_help()
         sys.exit(1)
@@ -117,3 +129,39 @@ def _cmd_run(args) -> None:
         print(f"\nCSV output: {args.output}")
     if args.parquet_dir:
         print(f"Parquet provenance: {args.parquet_dir}")
+
+
+def _cmd_calibrate(args) -> None:
+    import csv
+    import logging
+    from aisim.calibration.optimizer import calibrate
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+
+    # Load target data (GDP, inflation, unemployment from nations.csv)
+    targets = {}
+    target_nations_path = os.path.join(args.target, "nations.csv")
+    with open(target_nations_path) as f:
+        for row in csv.DictReader(f):
+            targets[row["name"]] = {
+                "gdp": float(row["gdp"]),
+                "inflation": float(row["inflation"]),
+                "unemployment": float(row["unemployment"]),
+                "trade_balance": float(row["trade_balance"]),
+            }
+
+    print(f"Calibrating against {len(targets)} nations from {args.target}")
+
+    result = calibrate(
+        scenario_path=args.scenario,
+        targets=targets,
+        n_sensitivity=args.sensitivity_samples,
+        n_optimize=args.optimize_calls,
+        top_k=args.top_k,
+        ticks=args.ticks,
+        output_dir=args.output,
+    )
+
+    print(f"\nFinal drift: {result['drift']:.4f}")
+    print(f"Active parameters: {result['active_params']}")
+    print(f"Results saved to {args.output}/")
