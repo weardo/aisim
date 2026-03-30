@@ -7,6 +7,7 @@ import streamlit as st
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from collections import defaultdict
+import json, os
 
 st.set_page_config(page_title="AISim — World Scenario Explorer", layout="wide")
 
@@ -24,8 +25,9 @@ def get_nation_list():
         return [row["name"] for row in csv.DictReader(f)]
 
 
-def run_simulation(scenario_path, ticks, selected_nations):
-    """Run simulation capturing state every single day for smooth curves."""
+@st.cache_data(show_spinner="Running simulation for ALL nations...")
+def run_simulation_cached(scenario_path, ticks):
+    """Run simulation for ALL nations, cache the result."""
     from aisim.world import World
     from aisim.components.economy import Economy
     from aisim.components.social import Social
@@ -43,12 +45,10 @@ def run_simulation(scenario_path, ticks, selected_nations):
     world.quiet = True
     world.scenario.duration_ticks = ticks
 
+    # Capture ALL nations
     nation_ids = {}
-    for name in selected_nations:
-        try:
-            nation_ids[name] = world.registry.id_of(name)
-        except KeyError:
-            pass
+    for name in world.nation_names:
+        nation_ids[name] = world.registry.id_of(name)
 
     series = defaultdict(lambda: defaultdict(list))
     time_points = []
@@ -114,15 +114,12 @@ def run_simulation(scenario_path, ticks, selected_nations):
                 tensions = list(diplo.diplomatic_tension.values())
                 series[name]["Max Tension"].append(max(tensions) if tensions else 0)
 
-    # Capture day 0
     snapshot(0.0)
-
-    # Advance day by day for smooth curves
     for day in range(1, ticks + 1):
         world.clock.advance_to(float(day))
         snapshot(float(day))
 
-    return time_points, dict(series)
+    return time_points, dict(series), list(nation_ids.keys())
 
 
 COLORS = [
@@ -153,12 +150,6 @@ scenario = st.sidebar.selectbox("Scenario", scenarios,
 
 ticks = st.sidebar.slider("Duration (days)", 30, 1095, 365, step=30)
 
-all_nations = get_nation_list()
-default_nations = [n for n in ["usa", "china", "russia", "germany", "india", "uk",
-                                "japan", "brazil", "turkey", "saudi_arabia"]
-                   if n in all_nations]
-selected = st.sidebar.multiselect("Nations", all_nations, default=default_nations)
-
 run_btn = st.sidebar.button("Run Simulation", type="primary", use_container_width=True)
 
 # ─── MAIN ───
@@ -166,11 +157,52 @@ run_btn = st.sidebar.button("Run Simulation", type="primary", use_container_widt
 st.title("AISim — World Scenario Explorer")
 st.caption("217 nations | 11 domains | 25 cross-domain links | 8 event cascades")
 
-if run_btn and selected:
-    with st.spinner(f"Running {ticks}-day simulation with {len(selected)} nations..."):
-        time_points, series = run_simulation(scenario, ticks, selected)
+# Run simulation (cached — only re-runs if scenario or ticks change)
+if run_btn:
+    time_points, series, all_sim_nations = run_simulation_cached(scenario, ticks)
+    st.session_state["sim_data"] = (time_points, series, all_sim_nations)
+    st.session_state["sim_scenario"] = scenario
+    st.session_state["sim_ticks"] = ticks
 
-    st.success(f"Simulation complete: {len(time_points)} data points, {len(selected)} nations")
+if "sim_data" in st.session_state:
+    time_points, series, all_sim_nations = st.session_state["sim_data"]
+
+    st.success(f"Simulation loaded: {len(all_sim_nations)} nations, {len(time_points)} days "
+               f"({st.session_state['sim_scenario'].split('/')[-1]})")
+
+    # ─── NATION SELECTOR (post-simulation, instant) ───
+    st.sidebar.markdown("---")
+    st.sidebar.subheader("Display")
+
+    presets = {
+        "G7": ["usa", "uk", "france", "germany", "italy", "japan", "canada"],
+        "BRICS": ["brazil", "russia", "india", "china", "south_africa"],
+        "Major Powers": ["usa", "china", "russia", "germany", "india", "uk", "japan"],
+        "Conflict Zones": ["russia", "ukraine", "israel", "iran_islamic_rep", "turkey", "saudi_arabia"],
+        "Emerging": ["india", "brazil", "indonesia", "mexico", "nigeria", "egypt", "turkey"],
+        "Europe": ["germany", "france", "uk", "italy", "spain", "poland", "netherlands", "sweden"],
+        "Asia-Pacific": ["china", "japan", "south_korea", "india", "indonesia", "australia"],
+        "Middle East": ["saudi_arabia", "uae", "iran_islamic_rep", "israel", "turkey", "egypt"],
+        "Americas": ["usa", "canada", "mexico", "brazil", "argentina", "colombia"],
+        "Struggling": ["turkey", "argentina", "egypt", "nigeria", "pakistan", "iran_islamic_rep"],
+    }
+
+    preset = st.sidebar.selectbox("Presets", ["Custom"] + list(presets.keys()))
+
+    if preset != "Custom":
+        default_display = [n for n in presets[preset] if n in all_sim_nations]
+    else:
+        default_display = [n for n in ["usa", "china", "russia", "germany", "india"]
+                           if n in all_sim_nations]
+
+    display_nations = st.sidebar.multiselect(
+        "Nations to display", all_sim_nations, default=default_display,
+        key="display_nations",
+    )
+
+    if not display_nations:
+        st.warning("Select at least one nation to display")
+        st.stop()
 
     # ─── ALL CHART GROUPS ───
     for group_name, metrics in METRIC_GROUPS.items():
@@ -187,7 +219,7 @@ if run_btn and selected:
         for i, metric in enumerate(metrics):
             row = i // cols_per_row + 1
             col = i % cols_per_row + 1
-            for j, name in enumerate(selected):
+            for j, name in enumerate(display_nations):
                 if name in series and metric in series[name]:
                     y = series[name][metric]
                     fig.add_trace(
@@ -213,7 +245,7 @@ if run_btn and selected:
     st.subheader("Final State Summary")
 
     table_data = []
-    for name in selected:
+    for name in display_nations:
         if name not in series:
             continue
         row_data = {"Nation": name.upper()}
@@ -236,7 +268,6 @@ if run_btn and selected:
 
     st.dataframe(table_data, use_container_width=True, hide_index=True)
 
-elif not selected:
-    st.info("Select nations from the sidebar and click **Run Simulation**")
 else:
-    st.info("Configure scenario, duration, and nations in the sidebar, then click **Run Simulation**")
+    st.info("Click **Run Simulation** in the sidebar to start. Simulation runs once for all 217 nations, "
+            "then you can freely explore any combination of countries.")
