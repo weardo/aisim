@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 
 from aisim.components.behavior import BehaviorProfile
+from aisim.components.corporation import Corporation
 from aisim.components.demographics import Demographics
 from aisim.components.diplomacy import Diplomacy
 from aisim.components.economy import Economy
@@ -201,3 +202,24 @@ def load_finance(path: str, registry: EntityRegistry, world: WorldState) -> None
                 stock_market_index=float(row["stock_market_index"]),
                 foreign_reserves=float(row["foreign_reserves"]),
             ))
+
+
+def load_corporations(path: str, registry: EntityRegistry, world: WorldState) -> list[int]:
+    entity_ids = []
+    with open(path) as f:
+        for row in csv.DictReader(f):
+            eid = registry.register(row["name"])
+            world.create_entity(
+                Corporation(
+                    corp_type=row["type"],
+                    headquarters=row["headquarters"],
+                    revenue=float(row["revenue"]),
+                    employees=int(row["employees"]),
+                    market_cap=float(row["market_cap"]),
+                    sector=row["sector"],
+                    influence_score=float(row["influence_score"]),
+                ),
+                entity_id=eid,
+            )
+            entity_ids.append(eid)
+    return entity_ids

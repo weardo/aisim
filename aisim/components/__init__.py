@@ -1,3 +1,4 @@
+from aisim.components.corporation import Corporation
 from aisim.components.economy import Economy, ECONOMY_BOUNDS
 from aisim.components.relationships import TradeRelationship, Alliance
 from aisim.components.diplomacy import Diplomacy, DIPLOMACY_BOUNDS
@@ -13,6 +14,7 @@ from aisim.components.regulatory import Regulatory, REGULATORY_BOUNDS
 from aisim.components.finance import Finance, FINANCE_BOUNDS
 
 __all__ = [
+    "Corporation",
     "Economy", "ECONOMY_BOUNDS",
     "TradeRelationship", "Alliance",
     "Diplomacy", "DIPLOMACY_BOUNDS",
