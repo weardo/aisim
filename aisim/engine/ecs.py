@@ -2,6 +2,8 @@ import uuid
 
 import esper
 
+from aisim.calibration.coefficients import Coefficients
+
 
 class WorldState:
     """Wraps esper (v3.x module-level API) for entity-component storage.
@@ -13,6 +15,7 @@ class WorldState:
     def __init__(self) -> None:
         self._world_name: str = str(uuid.uuid4())
         esper.switch_world(self._world_name)
+        self.coefficients: Coefficients = Coefficients()
 
     # ------------------------------------------------------------------
     # Internal helper: ensure our world context is active before any call

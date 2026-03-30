@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import os
 
+from aisim.calibration.coefficients import Coefficients
 from aisim.analysis.anomaly import AnomalyDetector
 from aisim.analysis.provenance import ProvenanceStore
 from aisim.analysis.volatility import VolatilityTracker
@@ -40,10 +41,13 @@ class World:
     """Data-driven simulation world loaded from a YAML scenario."""
 
     def __init__(self, scenario: Scenario, output_path: str | None = None,
-                 parquet_dir: str | None = None) -> None:
+                 parquet_dir: str | None = None,
+                 coefficients: Coefficients | None = None) -> None:
         self.scenario = scenario
         self.registry = EntityRegistry()
         self.state = WorldState()
+        if coefficients is not None:
+            self.state.coefficients = coefficients
         self.clock = SimulationClock()
         self.bus = EventBus()
         self.graph = DependencyGraph()
@@ -88,9 +92,11 @@ class World:
 
     @classmethod
     def from_scenario(cls, path: str, output_path: str | None = None,
-                      parquet_dir: str | None = None) -> "World":
+                      parquet_dir: str | None = None,
+                      coefficients: Coefficients | None = None) -> "World":
         scenario = Scenario.load(path)
-        return cls(scenario, output_path=output_path, parquet_dir=parquet_dir)
+        return cls(scenario, output_path=output_path, parquet_dir=parquet_dir,
+                   coefficients=coefficients)
 
     @property
     def nation_names(self) -> list[str]:
