@@ -19,6 +19,10 @@ def main(argv: list[str] | None = None) -> None:
     run_parser.add_argument("--runs", type=int, default=10, help="Number of Monte Carlo runs")
     run_parser.add_argument("--coefficients", help="Path to coefficients YAML file")
 
+    ingest_parser = subparsers.add_parser("ingest", help="Fetch real-world events from GDELT")
+    ingest_parser.add_argument("--days", type=int, default=1, help="Days back to fetch")
+    ingest_parser.add_argument("--output", default="data/events/live", help="Output directory")
+
     cal_parser = subparsers.add_parser("calibrate", help="Auto-calibrate coefficients against target data")
     cal_parser.add_argument("scenario", help="Path to replay scenario YAML")
     cal_parser.add_argument("--target", required=True, help="Path to target data directory (e.g., data/world_2026)")
@@ -34,6 +38,8 @@ def main(argv: list[str] | None = None) -> None:
         _cmd_run(args)
     elif args.command == "calibrate":
         _cmd_calibrate(args)
+    elif args.command == "ingest":
+        _cmd_ingest(args)
     else:
         parser.print_help()
         sys.exit(1)
@@ -165,3 +171,9 @@ def _cmd_calibrate(args) -> None:
     print(f"\nFinal drift: {result['drift']:.4f}")
     print(f"Active parameters: {result['active_params']}")
     print(f"Results saved to {args.output}/")
+
+
+def _cmd_ingest(args) -> None:
+    from aisim.data.gdelt import ingest_latest
+    count = ingest_latest(days_back=args.days, output_dir=args.output)
+    print(f"Ingested {count} events from GDELT")
