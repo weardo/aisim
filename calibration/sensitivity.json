@@ -1,0 +1,90 @@
+[
+  {
+    "name": "disinformation_trust",
+    "rho": 0.8999999999999998
+  },
+  {
+    "name": "tech_military_boost",
+    "rho": 0.7999999999999999
+  },
+  {
+    "name": "war_gdp_drag",
+    "rho": 0.7
+  },
+  {
+    "name": "digital_infra_boost",
+    "rho": 0.7
+  },
+  {
+    "name": "exchange_rate_pressure",
+    "rho": 0.7
+  },
+  {
+    "name": "tech_gdp_boost",
+    "rho": 0.6
+  },
+  {
+    "name": "climate_gdp_drag",
+    "rho": 0.6
+  },
+  {
+    "name": "taylor_smoothing",
+    "rho": 0.6
+  },
+  {
+    "name": "unemployment_unrest",
+    "rho": 0.6
+  },
+  {
+    "name": "instability_gdp_drag",
+    "rho": 0.49999999999999994
+  },
+  {
+    "name": "renewable_emission_reduction",
+    "rho": 0.39999999999999997
+  },
+  {
+    "name": "business_freedom_boost",
+    "rho": 0.3
+  },
+  {
+    "name": "population_gdp_boost",
+    "rho": 0.3
+  },
+  {
+    "name": "inflation_unrest",
+    "rho": 0.3
+  },
+  {
+    "name": "deterrence_decay_bonus",
+    "rho": 0.3
+  },
+  {
+    "name": "unrest_gdp_drag",
+    "rho": 0.19999999999999998
+  },
+  {
+    "name": "aging_gdp_drag",
+    "rho": 0.19999999999999998
+  },
+  {
+    "name": "energy_inflation_pass",
+    "rho": 0.09999999999999999
+  },
+  {
+    "name": "interest_rate_gdp_drag",
+    "rho": 0.09999999999999999
+  },
+  {
+    "name": "stock_market_trust",
+    "rho": 0.09999999999999999
+  },
+  {
+    "name": "military_gdp_drag",
+    "rho": 0.0
+  },
+  {
+    "name": "corruption_gdp_drag",
+    "rho": 0.0
+  }
+]

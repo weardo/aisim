@@ -1,0 +1,10 @@
+{"iteration": 1, "drift": 0.00513736990144777, "coefficients": {"disinformation_trust": 0.002450666064522629, "tech_military_boost": 7.952739326386422e-05, "war_gdp_drag": 0.024051657007364773}}
+{"iteration": 2, "drift": 0.007598952543850202, "coefficients": {"disinformation_trust": 0.0019114954264555152, "tech_military_boost": 0.00015037484327046961, "war_gdp_drag": 0.0056993227270860786}}
+{"iteration": 3, "drift": 0.007397980188836887, "coefficients": {"disinformation_trust": 0.0015399720083078415, "tech_military_boost": 0.00012010132500753589, "war_gdp_drag": 0.006857404083892402}}
+{"iteration": 4, "drift": 0.007003781275867481, "coefficients": {"disinformation_trust": 0.002057398876961903, "tech_military_boost": 0.0002360017349514363, "war_gdp_drag": 0.009129562289944826}}
+{"iteration": 5, "drift": 0.005481263863411054, "coefficients": {"disinformation_trust": 0.0019617297200544585, "tech_military_boost": 0.00017611283231504287, "war_gdp_drag": 0.028058834504021114}}
+{"iteration": 6, "drift": 0.005922527926867037, "coefficients": {"disinformation_trust": 0.0012201082014199733, "tech_military_boost": 3.9141989296445427e-05, "war_gdp_drag": 0.015366181770328027}}
+{"iteration": 7, "drift": 0.006120129380381019, "coefficients": {"disinformation_trust": 0.0022626753873851305, "tech_military_boost": 0.0001174114383509633, "war_gdp_drag": 0.014225956097629791}}
+{"iteration": 8, "drift": 0.006358482430236085, "coefficients": {"disinformation_trust": 0.0013350043570271306, "tech_military_boost": 0.0001588350705811226, "war_gdp_drag": 0.01285085982039114}}
+{"iteration": 9, "drift": 0.0070809225034687414, "coefficients": {"disinformation_trust": 0.002379767383429047, "tech_military_boost": 8.144193915318746e-05, "war_gdp_drag": 0.00868485542375549}}
+{"iteration": 10, "drift": 0.005351538767201559, "coefficients": {"disinformation_trust": 0.0020144012954235154, "tech_military_boost": 8.726412848052439e-05, "war_gdp_drag": 0.027308717674972845}}
