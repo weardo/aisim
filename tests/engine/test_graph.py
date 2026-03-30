@@ -1,5 +1,5 @@
 import math
-from aisim.engine.graph import DependencyGraph, TRANSFER_FUNCTIONS
+from aisim.engine.graph import DependencyGraph, TRANSFER_FUNCTIONS, register_transfer_function, load_transfer_functions_from_config
 
 
 def test_add_dependency_and_get_affected():
@@ -55,3 +55,24 @@ def test_multiple_affected_entities():
     assert len(affected) == 2
     downstream_ids = {a["downstream"] for a in affected}
     assert downstream_ids == {1, 2}
+
+
+def test_custom_transfer_function():
+    register_transfer_function("test_double", lambda delta, weight, dt: delta * weight * 2)
+    assert "test_double" in TRANSFER_FUNCTIONS
+    result = TRANSFER_FUNCTIONS["test_double"](100, 0.5, 1.0)
+    assert result == 100.0
+
+
+def test_load_transfer_functions_from_yaml():
+    import tempfile, os, yaml
+
+    config = {"functions": {"my_func": {"type": "capped_linear", "cap": 0.5}}}
+    path = tempfile.mktemp(suffix=".yaml")
+    with open(path, "w") as f:
+        yaml.dump(config, f)
+    try:
+        load_transfer_functions_from_config(path)
+        assert "my_func" in TRANSFER_FUNCTIONS
+    finally:
+        os.unlink(path)

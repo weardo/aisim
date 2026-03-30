@@ -107,6 +107,11 @@ class World:
     def _load_data(self) -> None:
         base = self.scenario.base_data
 
+        tf_path = os.path.join(base, "..", "transfer_functions.yaml")
+        if os.path.exists(tf_path):
+            from aisim.engine.graph import load_transfer_functions_from_config
+            load_transfer_functions_from_config(tf_path)
+
         nations_path = os.path.join(base, "nations.csv")
         load_nations(nations_path, self.registry, self.state)
 

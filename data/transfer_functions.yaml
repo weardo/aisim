@@ -1,0 +1,13 @@
+functions:
+  sigmoid_threshold:
+    type: sigmoid
+    center: 0.3
+    steepness: 10
+
+  capped_linear:
+    type: capped_linear
+    cap: 0.01
+
+  slow_decay:
+    type: exponential_decay
+    half_life: 90
