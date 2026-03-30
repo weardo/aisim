@@ -1,0 +1,11 @@
+name,type,headquarters,revenue,employees,market_cap,sector,influence_score
+sinaloa_cartel,criminal,mexico,12000000000,100000,0,narcotics,0.60
+ndrangheta,criminal,italy,50000000000,6000,0,organized_crime,0.55
+yakuza,criminal,japan,6000000000,25000,0,organized_crime,0.40
+aipac,lobby,usa,0,200,0,political_lobby,0.75
+nra,lobby,usa,0,500,0,political_lobby,0.50
+opec,cartel,saudi_arabia,0,50,0,energy_cartel,0.85
+big_pharma_lobby,lobby,usa,0,1000,0,healthcare_lobby,0.65
+arms_industry_lobby,lobby,usa,0,500,0,defense_lobby,0.70
+wagner_group,military,russia,2000000000,50000,0,private_military,0.55
+five_eyes_intel,intelligence,usa,0,100000,0,intelligence,0.80

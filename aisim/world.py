@@ -160,6 +160,10 @@ class World:
         if os.path.exists(corps_path):
             load_corporations(corps_path, self.registry, self.state)
 
+        shadow_path = os.path.join(base, "shadow_entities.csv")
+        if os.path.exists(shadow_path):
+            load_corporations(shadow_path, self.registry, self.state)
+
         history_path = os.path.join(base, "history.csv")
         if os.path.exists(history_path):
             load_history(history_path, self.registry, self.state)

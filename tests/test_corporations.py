@@ -1,3 +1,14 @@
+def test_shadow_entities_loaded():
+    from aisim.world import World
+    from aisim.components.corporation import Corporation
+    world = World.from_scenario("scenarios/baseline.yaml")
+    sinaloa_id = world.registry.id_of("sinaloa_cartel")
+    corp = world.state.get_component(sinaloa_id, Corporation)
+    assert corp is not None
+    assert corp.corp_type == "criminal"
+    assert corp.headquarters == "mexico"
+
+
 def test_corporations_loaded():
     from aisim.world import World
     from aisim.components.corporation import Corporation
