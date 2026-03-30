@@ -15,6 +15,8 @@ class Scenario:
     events: list[dict[str, Any]] = field(default_factory=list)
     overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
     outputs: list[dict[str, Any]] = field(default_factory=list)
+    # Replay fields (optional, backward compatible)
+    event_database: str | None = None  # path to events directory
 
     @classmethod
     def load(cls, path: str) -> Scenario:
@@ -28,4 +30,5 @@ class Scenario:
             events=data.get("events", []),
             overrides=data.get("overrides", {}),
             outputs=data.get("outputs", []),
+            event_database=data.get("event_database", None),
         )

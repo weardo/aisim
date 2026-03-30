@@ -1,0 +1,13 @@
+name: "Historical Replay 2020-2022"
+start_date: "2020-01-01"
+duration_ticks: 1095
+base_data: "data/world_2026"
+event_database: "data/events"
+
+outputs:
+  - entity: "usa"
+    fields: ["economy.gdp"]
+  - entity: "russia"
+    fields: ["economy.gdp"]
+  - entity: "china"
+    fields: ["economy.gdp"]
