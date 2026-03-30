@@ -142,17 +142,22 @@ class EconomicsDomain:
         return changes
 
     def _handle_pandemic(self, event: SimEvent, world: WorldState) -> list[StateChange]:
-        changes: list[StateChange] = []
-        gdp_shock = event.payload.get("gdp_shock", -0.05)
+        changes = []
+        gdp_shock = float(event.payload.get("gdp_shock", -0.05))
+        source = event.source
         for eid, (econ,) in world.get_entities_with(Economy):
             old = econ.gdp
-            econ.gdp *= (1 + gdp_shock)
-            changes.append(StateChange(
-                tick=event.time, entity_id=eid, component="Economy",
-                field="gdp", old_value=old, new_value=econ.gdp,
-                domain=self.name, trigger=f"event:{event.event_type}",
-                caused_by=event.caused_by,
-            ))
+            if eid == source:
+                econ.gdp *= (1 + gdp_shock)  # full shock to source
+            else:
+                econ.gdp *= (1 + gdp_shock * 0.3)  # 30% ripple to others
+            if econ.gdp != old:
+                changes.append(StateChange(
+                    tick=event.time, entity_id=eid, component="Economy",
+                    field="gdp", old_value=old, new_value=econ.gdp,
+                    domain=self.name, trigger=f"event:{event.event_type}",
+                    caused_by=event.caused_by,
+                ))
         return changes
 
     def _handle_financial_crisis(self, event: SimEvent, world: WorldState) -> list[StateChange]:

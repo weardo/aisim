@@ -39,23 +39,30 @@ class SocialDomain:
         eid = event.source
 
         if event.event_type == "pandemic":
+            source = event.source
             for pid, (s,) in world.get_entities_with(Social):
                 old_unrest = s.unrest_level
                 old_trust = s.public_trust
-                s.unrest_level = min(s.unrest_level + 0.15, 1.0)
-                s.public_trust = max(s.public_trust - 0.10, 0.0)
-                changes.append(StateChange(
-                    tick=event.time, entity_id=pid, component="Social",
-                    field="unrest_level", old_value=old_unrest, new_value=s.unrest_level,
-                    domain=self.name, trigger=f"event:{event.event_type}",
-                    caused_by=event.caused_by,
-                ))
-                changes.append(StateChange(
-                    tick=event.time, entity_id=pid, component="Social",
-                    field="public_trust", old_value=old_trust, new_value=s.public_trust,
-                    domain=self.name, trigger=f"event:{event.event_type}",
-                    caused_by=event.caused_by,
-                ))
+                if pid == source:
+                    s.unrest_level = min(s.unrest_level + 0.15, 1.0)  # full impact to source
+                    s.public_trust = max(s.public_trust - 0.10, 0.0)
+                else:
+                    s.unrest_level = min(s.unrest_level + 0.05, 1.0)  # ripple to others
+                    s.public_trust = max(s.public_trust - 0.03, 0.0)
+                if s.unrest_level != old_unrest:
+                    changes.append(StateChange(
+                        tick=event.time, entity_id=pid, component="Social",
+                        field="unrest_level", old_value=old_unrest, new_value=s.unrest_level,
+                        domain=self.name, trigger=f"event:{event.event_type}",
+                        caused_by=event.caused_by,
+                    ))
+                if s.public_trust != old_trust:
+                    changes.append(StateChange(
+                        tick=event.time, entity_id=pid, component="Social",
+                        field="public_trust", old_value=old_trust, new_value=s.public_trust,
+                        domain=self.name, trigger=f"event:{event.event_type}",
+                        caused_by=event.caused_by,
+                    ))
             return changes
 
         social = world.get_component(eid, Social)
