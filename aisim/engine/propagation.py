@@ -57,6 +57,7 @@ class TickProcessor:
         self.domains = domains
         self._last_solved: dict[int, float] = {}
         self._last_domain_solve: dict[str, float] = {}
+        self.rule_engine = None  # set by World after creation
 
     def process_tick(self, event: SimEvent, current_time: float) -> list[StateChange]:
         all_changes: list[StateChange] = []
@@ -68,6 +69,12 @@ class TickProcessor:
                 for c in changes:
                     c.tick = current_time
                 all_changes.extend(changes)
+
+        if self.rule_engine:
+            rule_event_changes = self.rule_engine.process_event(event, self.world)
+            for c in rule_event_changes:
+                c.tick = current_time
+            all_changes.extend(rule_event_changes)
 
         # Phase 2: CONTINUOUS
         affected_entities = set()
@@ -82,12 +89,25 @@ class TickProcessor:
                 c.tick = current_time
             all_changes.extend(continuous_changes)
 
+        # Phase 2b: Rule engine continuous rules
+        if self.rule_engine:
+            rule_changes = self.rule_engine.process_continuous_rules(
+                self.world, dt=self._get_dt(current_time, affected_entities),
+                current_time=current_time)
+            all_changes.extend(rule_changes)
+
         # Phase 3: RESOLUTION
         all_changes.extend(self._enforce_all_bounds(current_time))
 
         for domain in self.domains:
             new_events = domain.check_thresholds(self.world, current_time)
             for evt in new_events:
+                evt.time = current_time + 1.0
+                self.bus.publish(evt)
+
+        if self.rule_engine:
+            rule_events = self.rule_engine.check_thresholds(self.world, current_time)
+            for evt in rule_events:
                 evt.time = current_time + 1.0
                 self.bus.publish(evt)
 
@@ -105,6 +125,12 @@ class TickProcessor:
         for evt in new_events:
             evt.time = current_time + domain.heartbeat_interval
             self.bus.publish(evt)
+
+        if self.rule_engine:
+            rule_events = self.rule_engine.check_thresholds(self.world, current_time)
+            for evt in rule_events:
+                evt.time = current_time + 1.0
+                self.bus.publish(evt)
 
         self._update_last_solved(current_time, domain_name=domain.name)
         return changes

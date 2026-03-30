@@ -92,6 +92,17 @@ class World:
             bus=self.bus, domains=self.domains,
         )
 
+        from aisim.engine.rules import RuleEngine
+
+        db_path = "data/simulation.duckdb"
+        if os.path.exists(db_path):
+            self.rule_engine = RuleEngine(db_path)
+        else:
+            self.rule_engine = None
+
+        # Pass to processor
+        self.processor.rule_engine = self.rule_engine
+
     @classmethod
     def from_scenario(cls, path: str, output_path: str | None = None,
                       parquet_dir: str | None = None,

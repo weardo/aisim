@@ -155,7 +155,7 @@ class RuleEngine:
 
     def __init__(self, db_path: str) -> None:
         self.db_path = db_path
-        self._con = duckdb.connect(db_path)
+        self._con = duckdb.connect(db_path, read_only=True)
 
         # Cache rules at init (read once, not per tick)
         self._rules = self._load_table("rules")
