@@ -187,16 +187,26 @@ if "sim_data" in st.session_state:
         "Struggling": ["turkey", "argentina", "egypt", "nigeria", "pakistan", "iran_islamic_rep"],
     }
 
-    preset = st.sidebar.selectbox("Presets", ["Custom"] + list(presets.keys()))
+    preset = st.sidebar.selectbox("Presets", ["Custom"] + list(presets.keys()),
+                                   key="preset_select")
 
-    if preset != "Custom":
-        default_display = [n for n in presets[preset] if n in all_sim_nations]
-    else:
-        default_display = [n for n in ["usa", "china", "russia", "germany", "india"]
-                           if n in all_sim_nations]
+    # When preset changes, update the displayed nations
+    prev_preset = st.session_state.get("_prev_preset", None)
+    if preset != prev_preset:
+        st.session_state["_prev_preset"] = preset
+        if preset != "Custom":
+            st.session_state["display_nations"] = [
+                n for n in presets[preset] if n in all_sim_nations
+            ]
+        elif prev_preset is None:
+            # First load default
+            st.session_state.setdefault("display_nations", [
+                n for n in ["usa", "china", "russia", "germany", "india"]
+                if n in all_sim_nations
+            ])
 
     display_nations = st.sidebar.multiselect(
-        "Nations to display", all_sim_nations, default=default_display,
+        "Nations to display", all_sim_nations,
         key="display_nations",
     )
 
