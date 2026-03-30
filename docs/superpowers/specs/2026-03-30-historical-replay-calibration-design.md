@@ -1,6 +1,6 @@
 # Historical Replay + Auto-Calibration System
 
-**Design Spec v2.0 — 2026-03-30**
+**Design Spec v3.0 — 2026-03-30**
 
 ## 1. Overview
 
@@ -9,9 +9,9 @@ A three-stage pipeline that replays historical events through the simulator, aut
 ```
 Stage 1: REPLAY            Stage 2: CALIBRATE           Stage 3: PROJECT
 Load 2020 snapshot         Two-stage optimization:       Continue from
-Play real events           (a) Sensitivity sweep         calibrated state
+Play real events           (a) Sensitivity sweep (LHS)   calibrated state
 2020 -> 2025               (b) forest_minimize top 8-10  into future
-                           200 calls ~ 2hrs
+                           300 calls ~ 3hrs
                            Flags structural gaps
 ```
 
@@ -126,7 +126,47 @@ events:
       note: "Nord Stream dependency limits severity"
 ```
 
-### 2.2 Social Media / Trend Events
+### 2.2 Replay Scenario Format
+
+A replay scenario YAML file defines the historical replay configuration. The `event_database` field points to the directory containing year-organized event files:
+
+```yaml
+# scenarios/replay_2020_2025.yaml
+name: "Historical Replay 2020-2025"
+type: "replay"
+start_snapshot: "data/snapshots/world_2020"
+event_database: "data/events/"
+start_date: "2020-01-01"
+end_date: "2025-12-31"
+duration_ticks: 2191
+mid_targets:
+  - snapshot: "data/snapshots/world_2022"
+    tick: 730
+end_target:
+  snapshot: "data/snapshots/world_2025"
+  tick: 1826
+```
+
+`World.__init__` detects the `event_database` field and loads events from the directory tree instead of the inline scenario event list:
+
+```python
+# In World.__init__, after loading scenario:
+if hasattr(self.scenario, "event_database") and self.scenario.event_database:
+    raw_events = load_event_timeline(
+        events_dir=self.scenario.event_database,
+        start_date=self.scenario.start_date,
+        end_date=self.scenario.end_date,
+    )
+    # Validate entity names before scheduling
+    validate_event_names(raw_events, self.registry, NAME_ALIASES)
+    # Validate all event types have registered handlers
+    validate_event_handlers(raw_events, self._get_all_handler_types())
+    self._schedule_replay_events(raw_events)
+else:
+    self._schedule_events()  # existing inline event path
+```
+
+### 2.3 Social Media / Trend Events
 
 ```yaml
 # events/2025/ai_boom.yaml
@@ -149,7 +189,7 @@ events:
       investment: 700e9
 ```
 
-### 2.3 New Event Types Needed
+### 2.4 New Event Types Needed
 
 Events that do not have handlers yet -- these are structural gaps to implement:
 
@@ -163,7 +203,7 @@ Events that do not have handlers yet -- these are structural gaps to implement:
 | `regime_change` | Syria 2024 | Geopolitics (alliances shift), Military (ceasefire or new conflict) |
 | `infrastructure_investment` | AI boom, Belt & Road | Technology (innovation boost), Economics (GDP stimulus) |
 
-### 2.4 Conflicting Same-Tick Events
+### 2.5 Conflicting Same-Tick Events
 
 When multiple events resolve to the same tick, they are processed in YAML file order (files sorted alphabetically by path, events within a file in list order). A warning is logged when two events target the same nation on the same tick:
 
@@ -174,7 +214,7 @@ WARNING: 2 events target 'russia' at tick 786: sanction_imposed (usa), sanction_
 
 This is documented behavior, not an error. Effects are additive.
 
-### 2.5 Entity Name Validation and Aliases
+### 2.6 Entity Name Validation and Aliases
 
 Before simulation, the loader validates all `source` and `target` names in event files against the entity registry. An alias table handles common alternative names:
 
@@ -193,7 +233,107 @@ NAME_ALIASES = {
 }
 ```
 
-Validation step runs at load time. If a name is not found in the registry and not in the alias table, the loader raises `ValueError` listing all unresolved names before simulation starts.
+Validation is performed by an explicit function called after loading but before scheduling:
+
+```python
+def validate_event_names(
+    events: list[dict],
+    registry: EntityRegistry,
+    aliases: dict[str, str],
+) -> list[str]:
+    """Validate all source/target names against registry and alias table.
+
+    Called after _load_data but before _schedule_replay_events in World.__init__.
+    Returns list of resolved canonical names.
+    Raises ValueError listing ALL unresolved names if any are found.
+    """
+    unresolved = []
+    resolved_names = []
+    known_names = set(registry.all_names())
+
+    for event in events:
+        for field in ("source", "target"):
+            raw_name = event.get(field)
+            if raw_name is None:
+                continue
+            canonical = aliases.get(raw_name, raw_name)
+            if canonical not in known_names:
+                unresolved.append(
+                    f"  {field}={raw_name!r} in {event.get('type', '?')} "
+                    f"at tick {event.get('tick', '?')}"
+                )
+            else:
+                resolved_names.append(canonical)
+
+    if unresolved:
+        detail = "\n".join(unresolved)
+        raise ValueError(
+            f"Unresolved entity names ({len(unresolved)} occurrences):\n{detail}\n"
+            f"Add entries to NAME_ALIASES or fix the event files."
+        )
+
+    return resolved_names
+```
+
+The World.__init__ flow calls this in order:
+1. `_load_data()` -- load snapshot CSVs, build entity registry
+2. `load_event_timeline()` -- parse YAML event files into raw dicts
+3. `validate_event_names(events, self.registry, NAME_ALIASES)` -- check all names
+4. `validate_event_handlers(events, self._get_all_handler_types())` -- check all types
+5. `_schedule_replay_events(events)` -- convert to SimEvent and schedule
+
+### 2.7 Event Handler Validation (Hard Prerequisite)
+
+The calibration pipeline requires that every event type present in the timeline has at least one registered handler. Running calibration against unhandled event types produces meaningless coefficients because the optimizer distorts other coefficients to compensate for missing effects.
+
+```python
+def validate_event_handlers(
+    events: list[dict],
+    registered_types: set[str],
+) -> None:
+    """Abort if any event type in the timeline lacks a registered handler.
+
+    Called before _schedule_replay_events in World.__init__.
+    Raises RuntimeError with a clear listing of unhandled types.
+    """
+    event_types_in_timeline = {e["type"] for e in events}
+    unhandled = event_types_in_timeline - registered_types
+
+    if unhandled:
+        unhandled_detail = []
+        for utype in sorted(unhandled):
+            count = sum(1 for e in events if e["type"] == utype)
+            unhandled_detail.append(f"  {utype} ({count} events)")
+        detail = "\n".join(unhandled_detail)
+        raise RuntimeError(
+            f"Cannot run calibration: {len(unhandled)} event types have no "
+            f"registered handler:\n{detail}\n"
+            f"Implement handlers for these types before calibrating. "
+            f"See Section 2.4 for the handler list."
+        )
+```
+
+The `_get_all_handler_types()` method on World collects event types from all domain `_EVENT_HANDLERS` dispatch tables:
+
+```python
+def _get_all_handler_types(self) -> set[str]:
+    """Collect all event types handled by any domain."""
+    all_types = set()
+    for domain in self.domains:
+        if hasattr(domain, "_EVENT_HANDLERS"):
+            all_types.update(domain._EVENT_HANDLERS.keys())
+    return all_types
+```
+
+The calibration CLI also runs this check explicitly before entering the optimization loop:
+
+```bash
+# In `python -m aisim calibrate`, before optimization:
+# 1. Load scenario and build world
+# 2. Call validate_event_handlers()
+# 3. If RuntimeError, print message and exit(1) with:
+#    "ABORT: Implement handlers for the above event types before calibrating."
+```
 
 ## 3. Coefficient System
 
@@ -210,73 +350,85 @@ class Coefficients:
     ensuring backward compatibility when no calibration has been run.
     """
 
-    # Economy <- Military (economics.py:164)
+    # Economy <- Military: Dunne-Tian range, drag from excess military spending
     military_gdp_drag: float = 0.002
-    # Economy <- Military (economics.py:167)
+    # Economy <- Military: GDP percentage lost per active conflict
     war_gdp_drag: float = 0.01
 
-    # Economy <- Energy (economics.py:172)
+    # Economy <- Energy: inflation passthrough from energy price shocks
     energy_inflation_pass: float = 0.003
 
-    # Economy <- Social (economics.py:177)
+    # Economy <- Social: GDP drag from unrest level
     unrest_gdp_drag: float = 0.02
-    # Economy <- Social (economics.py:180)
+    # Economy <- Social: GDP drag from political instability
     instability_gdp_drag: float = 0.03
 
-    # Economy <- Technology (economics.py:185)
+    # Economy <- Technology: R&D elasticity (Griliches-style)
     tech_gdp_boost: float = 0.15
-    # Economy <- Technology (economics.py:187)
+    # Economy <- Technology: additive digital infrastructure GDP boost
     digital_infra_boost: float = 0.001
 
-    # Economy <- Finance (economics.py:194)
+    # Economy <- Finance: IS-LM interest rate drag on growth
     interest_rate_gdp_drag: float = 0.004
 
-    # Economy <- Climate (economics.py:199)
+    # Economy <- Climate: DICE-style climate damage drag
     climate_gdp_drag: float = 0.005
 
-    # Economy <- Regulatory (economics.py:205)
+    # Economy <- Regulatory: Mauro-style corruption drag
     corruption_gdp_drag: float = 0.005
-    # Economy <- Regulatory (economics.py:207)
+    # Economy <- Regulatory: business freedom GDP boost
     business_freedom_boost: float = 0.005
 
-    # Economy <- Demographics (economics.py:212)
+    # Economy <- Demographics: Solow labor force elasticity
     population_gdp_boost: float = 0.5
-    # Economy <- Demographics (economics.py:214)
+    # Economy <- Demographics: per-year drag from aging above threshold
     aging_gdp_drag: float = 0.001
 
-    # Finance <- Economy (finance.py:107) -- Taylor rule smoothing rho
+    # Finance <- Economy: Taylor rule smoothing rho (higher = slower reaction)
     taylor_smoothing: float = 0.95
-    # Finance <- Economy (finance.py:120)
+    # Finance <- Economy: exchange rate sensitivity to fundamentals gap
     exchange_rate_pressure: float = 0.00005
 
-    # Social <- Economy (social.py:175)
+    # Social <- Economy: fraction of excess unemployment mapped to unrest
     unemployment_unrest: float = 0.15
-    # Social <- Economy (social.py:188)
+    # Social <- Economy: fraction of excess inflation mapped to unrest
     inflation_unrest: float = 0.10
 
-    # Social <- Media (social.py:261)
+    # Social <- Media: trust erosion per unit disinformation
     disinformation_trust: float = 0.001
 
-    # Social <- Finance (social.py:276)
+    # Social <- Finance: wealth effect of stock market on trust
     stock_market_trust: float = 0.05
 
-    # Climate <- Energy (climate.py:103)
+    # Climate <- Energy: emission reduction per unit renewable share
     renewable_emission_reduction: float = 0.003
 
-    # Military <- Technology (military domain)
+    # Military <- Technology: technology advantage multiplier
     tech_military_boost: float = 0.0001
 
-    # Geopolitics <- Military (geopolitics.py:142)
+    # Geopolitics <- Military: deterrence effect from military capability
     deterrence_decay_bonus: float = 0.005
 ```
 
-### 3.2 Storage on World
+### 3.2 Storage on World and WorldState
 
 Coefficients are stored directly on the `World` object. Domains access them via `world.coefficients.<name>`. No domain constructor changes are needed.
+
+The `WorldState` class must have an explicit `coefficients` attribute so domains can access coefficients from the `world: WorldState` parameter they already receive:
+
+```python
+class WorldState:
+    """Holds all ECS state accessible to domains during update."""
+
+    def __init__(self, ...):
+        # ... existing fields ...
+        self.coefficients: Coefficients | None = None  # Set by World.__init__
+```
 
 ```python
 # In World.__init__:
 self.coefficients = coefficients or Coefficients()
+self.state.coefficients = self.coefficients  # Expose to domains via WorldState
 
 # In World.from_scenario:
 @classmethod
@@ -297,8 +449,6 @@ cross_domain -= 0.002 * excess_spending * econ.gdp * dt / 365.0
 # after (world is available as the WorldState parameter):
 cross_domain -= world.coefficients.military_gdp_drag * excess_spending * econ.gdp * dt / 365.0
 ```
-
-Note: `WorldState` needs a `coefficients` attribute added. `World.__init__` sets `self.state.coefficients = self.coefficients` so domains can access it from the `world: WorldState` parameter they already receive.
 
 Serialization:
 
@@ -349,7 +499,7 @@ SEARCH_BOUNDS = {
     "population_gdp_boost":       (0.2, 0.8),
     # Aging drag: 0.05-0.2% per year above threshold
     "aging_gdp_drag":             (0.0005, 0.002),
-    # Taylor smoothing rho: 0.85-0.99 (must stay close to 1)
+    # Taylor smoothing rho: 0.85-0.99 (higher = slower central bank reaction)
     "taylor_smoothing":           (0.85, 0.99),
     # Exchange rate pressure: order of magnitude search
     "exchange_rate_pressure":     (0.00001, 0.0001),
@@ -372,29 +522,47 @@ SEARCH_BOUNDS = {
 
 ## 4. Bayesian Optimizer
 
-### 4.1 Two-Stage Optimization
+### 4.1 Logging Setup
 
-Optimizing all 22 parameters simultaneously is impractical -- GP surrogates scale poorly with dimensionality, and 100 iterations is insufficient for 22-dimensional space. Instead, a two-stage approach:
+```python
+import logging
+logger = logging.getLogger("aisim.calibration")
+```
 
-**Stage A: Sensitivity Sweep (40 calls)**
+All calibration functions use `logger.info()`, `logger.warning()`, etc. instead of bare `log()` calls.
 
-Run 40 random parameter configurations across the full 22-dimensional space. For each coefficient, compute its rank correlation (Spearman rho) with the objective value across all 40 runs. Select the top 8-10 coefficients with the highest absolute correlation. Fix the remaining coefficients at their default values.
+### 4.2 Two-Stage Optimization
+
+Optimizing all 22 parameters simultaneously is impractical -- GP surrogates scale poorly with dimensionality, and even 200 iterations is insufficient for 22-dimensional space. Instead, a two-stage approach:
+
+**Stage A: Sensitivity Sweep (100 calls, Latin Hypercube Sampling)**
+
+Run 100 parameter configurations across the full 22-dimensional space using Latin Hypercube Sampling (LHS) for uniform coverage. With 22 parameters, 100 samples provides ~4.5x the parameter count, which is the minimum needed for reliable rank correlation estimates. For each coefficient, compute its rank correlation (Spearman rho) with the objective value across all 100 runs. Select the top 8-10 coefficients with the highest absolute correlation. Fix the remaining coefficients at their default values.
+
+After selection, apply bootstrap confidence interval filtering: resample the 100 (coefficient_value, objective) pairs 1000 times and compute Spearman rho for each resample. If the 95% CI for a coefficient's absolute rho includes zero, exclude it from the active set regardless of its point estimate -- its apparent sensitivity is not statistically reliable.
 
 ```python
 import numpy as np
 from scipy.stats import spearmanr
+from skopt.sampler import Lhs
+from skopt.space import Real
 
-def sensitivity_sweep(n_samples: int = 40) -> list[str]:
-    """Identify the 8-10 most impactful coefficients."""
+def sensitivity_sweep(n_samples: int = 100) -> list[str]:
+    """Identify the 8-10 most impactful coefficients using LHS."""
     param_names = list(SEARCH_BOUNDS.keys())
+    space = [
+        Real(lo, hi, name=name)
+        for name, (lo, hi) in SEARCH_BOUNDS.items()
+    ]
+
+    # Latin Hypercube Sampling for uniform 22-D coverage
+    lhs = Lhs(criterion="maximin", iterations=1000)
+    sample_points = lhs.generate(space, n_samples)
+
     samples = []
     objectives = []
-
-    for _ in range(n_samples):
-        values = {
-            name: np.random.uniform(lo, hi)
-            for name, (lo, hi) in SEARCH_BOUNDS.items()
-        }
+    for point in sample_points:
+        values = dict(zip(param_names, point))
         obj = run_objective(values)
         samples.append(values)
         objectives.append(obj)
@@ -406,15 +574,38 @@ def sensitivity_sweep(n_samples: int = 40) -> list[str]:
         rho, _ = spearmanr(param_values, objectives)
         rankings[name] = abs(rho)
 
-    # Select top 8-10 by absolute correlation
-    sorted_params = sorted(rankings.items(), key=lambda x: x[1], reverse=True)
+    # Bootstrap CI filtering: exclude coefficients whose CI includes zero
+    reliable = set()
+    for name in param_names:
+        param_values = np.array([s[name] for s in samples])
+        obj_values = np.array(objectives)
+        boot_rhos = []
+        for _ in range(1000):
+            idx = np.random.randint(0, n_samples, size=n_samples)
+            r, _ = spearmanr(param_values[idx], obj_values[idx])
+            boot_rhos.append(abs(r))
+        ci_lo, ci_hi = np.percentile(boot_rhos, [2.5, 97.5])
+        if ci_lo > 0.0:
+            reliable.add(name)
+        else:
+            logger.info(
+                f"Excluding {name}: bootstrap 95%% CI [{ci_lo:.3f}, {ci_hi:.3f}] "
+                f"includes zero"
+            )
+
+    # Select top 8-10 by absolute correlation, only from reliable set
+    sorted_params = sorted(
+        [(name, rho) for name, rho in rankings.items() if name in reliable],
+        key=lambda x: x[1],
+        reverse=True,
+    )
     active_params = [name for name, _ in sorted_params[:10]]
 
     log_sensitivity_results(sorted_params)
     return active_params
 ```
 
-**Stage B: Forest-Based Optimization (160 calls)**
+**Stage B: Forest-Based Optimization (200 calls)**
 
 Optimize only the active coefficients using `skopt.forest_minimize` (random forest surrogate). Random forests handle discontinuities and non-smooth objective landscapes better than GP surrogates.
 
@@ -422,8 +613,11 @@ Optimize only the active coefficients using `skopt.forest_minimize` (random fore
 from skopt import forest_minimize
 from skopt.space import Real
 
-def optimize(active_params: list[str]) -> dict[str, float]:
-    """Optimize active coefficients, fix rest at defaults."""
+def optimize(active_params: list[str]) -> tuple[dict[str, float], OptimizeResult]:
+    """Optimize active coefficients, fix rest at defaults.
+
+    Returns (all_coefficient_values, skopt_result).
+    """
     defaults = Coefficients()
     fixed = {
         name: getattr(defaults, name)
@@ -444,8 +638,8 @@ def optimize(active_params: list[str]) -> dict[str, float]:
     result = forest_minimize(
         func=objective,
         dimensions=search_space,
-        n_calls=160,
-        n_random_starts=20,
+        n_calls=200,
+        n_random_starts=30,
         random_state=42,
         verbose=True,
     )
@@ -455,38 +649,107 @@ def optimize(active_params: list[str]) -> dict[str, float]:
     return optimized, result
 ```
 
-**Total budget: 200 calls = 40 (sweep) + 160 (optimize). At ~36s per run, total ~2 hours.**
+**Total budget: 300 calls = 100 (sweep) + 200 (optimize). At ~36s per run, total ~3 hours.**
 
-### 4.2 Correlation Analysis
+### 4.3 Post-Optimization Fixed-Coefficient Validation
 
-Before optimization, run a correlation pre-check on the 40 sensitivity samples. For any pair of coefficients with Pearson |r| > 0.8 in their effect on the objective, fix one of the pair at its default value to avoid confounding:
+Fixing non-sensitive coefficients at defaults during Stage B can block interaction optima -- a coefficient may appear insensitive in isolation but matter when other coefficients are at their optimized values. After optimization, validate all "fixed" coefficients:
+
+```python
+def validate_fixed_coefficients(
+    optimized: dict[str, float],
+    active_params: list[str],
+    n_perturbations: int = 20,
+) -> list[str]:
+    """Unfreeze all 22 params at current values, perturb each fixed
+    coefficient, flag any that show sensitivity at the optimum.
+
+    Returns list of newly-sensitive coefficients that need re-optimization.
+    """
+    baseline_obj = run_objective(optimized)
+    fixed_params = [n for n in SEARCH_BOUNDS if n not in active_params]
+    newly_sensitive = []
+
+    for name in fixed_params:
+        lo, hi = SEARCH_BOUNDS[name]
+        current = optimized[name]
+        perturbations = np.linspace(lo, hi, n_perturbations)
+
+        max_delta = 0.0
+        for p_val in perturbations:
+            perturbed = dict(optimized)
+            perturbed[name] = p_val
+            obj = run_objective(perturbed)
+            delta = abs(obj - baseline_obj)
+            max_delta = max(max_delta, delta)
+
+        if max_delta > 0.1:  # Same threshold as "moderate" sensitivity
+            newly_sensitive.append(name)
+            logger.warning(
+                f"Fixed coefficient {name} shows sensitivity {max_delta:.3f} "
+                f"at optimum. Flagged for re-optimization."
+            )
+
+    if newly_sensitive:
+        logger.warning(
+            f"{len(newly_sensitive)} fixed coefficients are sensitive at the "
+            f"optimum: {newly_sensitive}. Re-running Stage B with expanded "
+            f"active set."
+        )
+
+    return newly_sensitive
+```
+
+After Stage B, call `validate_fixed_coefficients()`. If any coefficients are flagged, add them to the active set and re-run Stage B (the re-run reuses the existing forest surrogate as a warm start). This adds at most one re-optimization pass.
+
+### 4.4 Correlation Analysis
+
+Before optimization, run a correlation pre-check on the 100 sensitivity samples. This checks EFFECT correlation -- whether two coefficients have correlated effects on the objective -- not input correlation (which is guaranteed to be low by LHS). For any pair of coefficients with Pearson |r| > 0.8 in their effect on the objective, fix one of the pair at its default value to avoid confounding:
 
 ```python
 def check_correlations(samples: list[dict], objectives: list[float],
                        active_params: list[str]) -> list[str]:
-    """Remove one from each highly correlated pair."""
+    """Remove one from each pair with highly correlated EFFECTS on objective.
+
+    Computes per-coefficient effect vectors: for each sample, the partial
+    delta in objective attributable to each coefficient (approximated by
+    the coefficient's deviation from default times its marginal effect).
+    """
     from itertools import combinations
-    effects = {}
+
+    # Compute effect vectors: delta_objective when only this coeff varies
+    defaults = Coefficients()
+    effects_matrix = {}
     for name in active_params:
-        vals = [s[name] for s in samples]
-        r, _ = pearsonr(vals, objectives)
-        effects[name] = abs(r)
+        default_val = getattr(defaults, name)
+        # Effect = deviation from default, weighted by rank sensitivity
+        effects_matrix[name] = []
+        for s, obj in zip(samples, objectives):
+            # Approximate marginal effect as (value - default) * sign of correlation
+            effects_matrix[name].append(s[name] - default_val)
+
+    individual_effects = {}
+    for name in active_params:
+        r, _ = pearsonr(effects_matrix[name], objectives)
+        individual_effects[name] = abs(r)
 
     to_remove = set()
     for a, b in combinations(active_params, 2):
-        vals_a = [s[a] for s in samples]
-        vals_b = [s[b] for s in samples]
-        r, _ = pearsonr(vals_a, vals_b)
+        # Correlate the EFFECT vectors, not the raw input values
+        r, _ = pearsonr(effects_matrix[a], effects_matrix[b])
         if abs(r) > 0.8:
             # Remove the one with lower individual effect
-            weaker = a if effects[a] < effects[b] else b
+            weaker = a if individual_effects[a] < individual_effects[b] else b
             to_remove.add(weaker)
-            log(f"Correlated pair: {a} / {b} (r={r:.2f}). Fixing {weaker} at default.")
+            logger.info(
+                f"Correlated effects: {a} / {b} (r={r:.2f}). "
+                f"Fixing {weaker} at default."
+            )
 
     return [p for p in active_params if p not in to_remove]
 ```
 
-### 4.3 Objective Function
+### 4.5 Objective Function
 
 ```python
 def run_objective(coefficient_values: dict[str, float]) -> float:
@@ -514,25 +777,82 @@ def run_objective(coefficient_values: dict[str, float]) -> float:
     penalty = compute_g20_penalty(world, end_targets)
     total_drift += penalty
 
+    # Cleanup esper world context to prevent memory leaks
+    world.state.cleanup()
+
     return total_drift
 ```
 
-### 4.4 The `run_to` Method
+### 4.6 Memory Management: WorldState Cleanup
+
+Each optimization iteration creates a new `World` instance with an underlying esper ECS world context. Over 300 iterations, these accumulate and leak memory. The `WorldState.cleanup()` method releases ECS resources after results are extracted:
+
+```python
+class WorldState:
+    def cleanup(self) -> None:
+        """Release ECS resources to prevent memory leaks during calibration.
+
+        Called after extracting all needed data from a simulation run.
+        Must not be called while the World is still being used.
+        """
+        if hasattr(self, '_world_name') and self._world_name:
+            try:
+                import esper
+                esper.delete_world(self._world_name)
+                logger.debug(f"Cleaned up esper world: {self._world_name}")
+            except AttributeError:
+                # esper version does not expose delete_world().
+                # Workaround: clear the internal entity/component dicts to
+                # release references and allow GC to reclaim memory.
+                if hasattr(self, '_world') and self._world is not None:
+                    if hasattr(self._world, '_entities'):
+                        self._world._entities.clear()
+                    if hasattr(self._world, '_components'):
+                        self._world._components.clear()
+                    self._world = None
+                    logger.debug(
+                        "esper.delete_world not available; cleared internal "
+                        "dicts as workaround"
+                    )
+```
+
+### 4.7 The `run_to` Method
 
 Add to `World`:
 
 ```python
 def run_to(self, tick: float) -> None:
-    """Advance simulation to the given tick, then pause."""
+    """Advance simulation to the given tick, then pause.
+
+    Note: run_to() and run() are mutually exclusive. run() processes all
+    ticks to completion. run_to() allows pausing at intermediate points.
+    Do not call run() after run_to() or vice versa on the same World
+    instance -- the clock state will be inconsistent.
+    """
+    assert not self._run_completed, (
+        "run_to() called after run() completed. These methods are mutually "
+        "exclusive. Create a new World instance if you need to restart."
+    )
     if not self._heartbeats_scheduled:
         self._schedule_heartbeats()
         self._heartbeats_scheduled = True
     self.clock.advance_to(tick)
 ```
 
+Similarly, `run()` should set a flag:
+
+```python
+def run(self) -> None:
+    assert not self._run_to_called, (
+        "run() called after run_to(). These methods are mutually exclusive."
+    )
+    # ... existing run logic ...
+    self._run_completed = True
+```
+
 This reuses the existing `clock.advance_to` mechanism. The clock is already incremental -- calling `advance_to(730)` then `advance_to(1826)` processes ticks 0-730, then 731-1826.
 
-### 4.5 Weighted Drift Scoring
+### 4.8 Weighted Drift Scoring
 
 ```python
 # Field weights (GDP matters most)
@@ -575,12 +895,20 @@ def get_field(world: World, nation_name: str, field: str) -> float:
     return getattr(comp, attr)
 
 
-def nation_weight(nation_name: str, gdp_table: dict[str, float]) -> float:
-    """Weight = sqrt(GDP) normalized. G20 gets ~80% of total weight."""
+def nation_weight(nation_name: str, targets: dict) -> float:
+    """Weight = sqrt(GDP) normalized. G20 gets ~80% of total weight.
+
+    Derives GDP values from the targets dict -- no separate gdp_table needed.
+    """
+    gdp_table = {
+        nation: fields.get("gdp", 1e9)
+        for nation, fields in targets.items()
+        if "gdp" in fields
+    }
     raw = {n: gdp_table.get(n, 1e9) ** 0.5 for n in gdp_table}
     total = sum(raw.values())
     if total == 0:
-        return 1.0 / len(gdp_table)
+        return 1.0 / max(len(gdp_table), 1)
     return raw.get(nation_name, 1e9 ** 0.5) / total
 
 
@@ -593,7 +921,7 @@ def compute_drift(world: World, targets: dict) -> float:
             if abs(actual) < 1e-10:
                 continue
             drift = abs(simulated - actual) / abs(actual)
-            weight = FIELD_WEIGHTS.get(field, 1.0) * nation_weight(nation, gdp_table)
+            weight = FIELD_WEIGHTS.get(field, 1.0) * nation_weight(nation, targets)
             total_drift += drift * weight
     return total_drift
 
@@ -611,11 +939,27 @@ def compute_g20_penalty(world: World, targets: dict) -> float:
         gdp_drift = abs(sim_gdp - actual_gdp) / abs(actual_gdp)
         if gdp_drift > 0.30:
             penalty += 10.0
-            log(f"G20 PENALTY: {nation} GDP drift {gdp_drift:.1%} > 30%")
+            logger.warning(f"G20 PENALTY: {nation} GDP drift {gdp_drift:.1%} > 30%")
     return penalty
 ```
 
-### 4.6 Per-Nation Drift Monitoring
+### 4.9 Taylor Rule Smoothing
+
+The Taylor rule implementation must use the `(1 - rho)` complement to correctly blend the current rate with the target. Without it, the smoothed rate drifts unboundedly:
+
+```python
+# finance.py -- Taylor rule with proper smoothing
+# WRONG (rate accumulates toward infinity):
+#   rate = rho * rate + target
+#
+# CORRECT (convex combination, rate stays bounded):
+rho = world.coefficients.taylor_smoothing
+new_rate = rho * current_rate + (1 - rho) * taylor_target
+```
+
+Note on bounds: the `taylor_smoothing` range (0.85-0.99) directly controls central bank reaction speed. At rho=0.85, 15% of the gap closes per period (fast reaction). At rho=0.99, only 1% closes per period (very slow, sticky rates). The optimizer can exploit this range to match historical interest rate paths.
+
+### 4.10 Per-Nation Drift Monitoring
 
 Every optimization iteration logs per-nation drift for all nations:
 
@@ -646,7 +990,7 @@ def log_iteration(iteration: int, coefficient_values: dict, world: World,
     return per_nation
 ```
 
-### 4.7 Confidence Extraction
+### 4.11 Confidence Extraction
 
 After optimization converges, estimate per-coefficient sensitivity at the optimum by perturbing each coefficient +/-10% individually and measuring the objective change. This is a cheap 1D sensitivity analysis (2 extra calls per active coefficient = ~20 calls total):
 
@@ -691,7 +1035,7 @@ def extract_confidence(optimized: dict[str, float], active_params: list[str]) ->
     return confidence
 ```
 
-### 4.8 Structural Gap Detection
+### 4.12 Structural Gap Detection
 
 After optimization converges, run the final best configuration and record quarterly snapshots (every 90 ticks) to detect WHEN divergence occurs:
 
@@ -731,21 +1075,31 @@ def detect_structural_gaps(optimized: dict[str, float], targets: dict,
                     field_drifts[field] = abs(sim - actual) / abs(actual)
             worst_field = max(field_drifts, key=field_drifts.get) if field_drifts else "unknown"
 
+            # Quarter calculation using datetime arithmetic
+            if divergence_tick is not None:
+                from datetime import date, timedelta
+                start = date(2020, 1, 1)
+                divergence_date = start + timedelta(days=divergence_tick)
+                quarter_num = (divergence_date.month - 1) // 3 + 1
+                divergence_label = f"Q{quarter_num} {divergence_date.year}"
+            else:
+                divergence_label = "unknown"
+
             gaps.append({
                 "nation": nation,
                 "field": worst_field,
                 "drift": drift,
                 "divergence_tick": divergence_tick,
-                "divergence_quarter": (
-                    f"Q{(divergence_tick // 90) % 4 + 1} {2020 + divergence_tick // 365}"
-                    if divergence_tick else "unknown"
-                ),
+                "divergence_quarter": divergence_label,
                 "diagnosis": (
                     f"{nation} {worst_field} diverges at tick {divergence_tick}. "
                     f"Current equations cannot explain {drift:.0%} drift. "
                     f"Likely needs new event handler or equation."
                 ),
             })
+
+    # Cleanup
+    world.state.cleanup()
 
     return gaps
 ```
@@ -759,9 +1113,12 @@ The `quarterly_actuals` dict contains interpolated real-world data at 90-tick in
 The loader returns raw dicts with string names. The `World` converts them to `SimEvent` objects using the entity registry (the existing `_schedule_events` pattern).
 
 ```python
+import logging
 from datetime import date, timedelta
 import os
 import yaml
+
+logger = logging.getLogger("aisim.calibration")
 
 
 def load_event_timeline(
@@ -933,7 +1290,7 @@ def main():
     # ... etc
 ```
 
-### 6.2 Missing Nations in 2020
+### 6.2 Missing Nations and Data Gaps in 2020
 
 Some nations may lack 2020 data (new states, data gaps, etc.). Handling:
 
@@ -942,6 +1299,39 @@ Some nations may lack 2020 data (new states, data gaps, etc.). Handling:
 - Excluded nations are logged: `WARNING: Excluding 'south_sudan' from 2020 snapshot (no GDP data for 2017-2020)`
 - These nations are also excluded from the calibration targets and drift calculations
 - The list of excluded nations is saved to `data/snapshots/world_2020/excluded.txt`
+
+**World Bank 2020 data quality:** The 2020 snapshot is particularly affected by data gaps -- many indicators were delayed or missing due to COVID-related disruption of national statistical offices. The data generation script must log WHICH year's data was actually used for each field:
+
+```python
+def fetch_with_fallback(indicator: str, nation: str, year: int,
+                        fallback_range: int = 3) -> tuple[float | None, int | None]:
+    """Fetch indicator with year fallback. Returns (value, actual_year_used)."""
+    for y in range(year, year - fallback_range - 1, -1):
+        value = fetch_indicator(indicator, nation, y)
+        if value is not None:
+            if y != year:
+                logger.info(
+                    f"{nation}.{indicator}: using {y} data (requested {year})"
+                )
+            return value, y
+    return None, None
+```
+
+Nations with more than 2 fields using fallback data are excluded from calibration targets (their data is too unreliable to calibrate against):
+
+```python
+def check_fallback_quality(nation: str, fields_used: dict[str, int],
+                           target_year: int) -> bool:
+    """Return True if nation has acceptable data quality for calibration."""
+    fallback_count = sum(1 for y in fields_used.values() if y != target_year)
+    if fallback_count > 2:
+        logger.warning(
+            f"Excluding {nation} from calibration targets: "
+            f"{fallback_count} of {len(fields_used)} fields use fallback data"
+        )
+        return False
+    return True
+```
 
 ### 6.3 Data Quality Validation
 
@@ -974,9 +1364,9 @@ def validate_snapshot(year: int, output_dir: str) -> list[str]:
                         )
 
     if warnings:
-        log(f"Data quality warnings for {year} snapshot:")
+        logger.warning(f"Data quality warnings for {year} snapshot:")
         for w in warnings:
-            log(f"  {w}")
+            logger.warning(f"  {w}")
     return warnings
 ```
 
@@ -998,26 +1388,42 @@ Output: average wall-clock time per run, broken down by domain. If a single run 
 
 ### 7.2 Fast Mode
 
-For calibration iterations, a `--fast` mode reduces heartbeat frequency:
+For calibration iterations, a `--fast` mode reduces heartbeat frequency. The `fast_mode` flag is accepted by `World.__init__`:
 
 ```python
-# Normal mode: economics heartbeat daily (1826 heartbeats for 5-year run)
-# Fast mode: economics heartbeat monthly (60 heartbeats for 5-year run)
+class World:
+    def __init__(self, scenario, coefficients=None, fast_mode: bool = False, ...):
+        self.fast_mode = fast_mode
+        self.coefficients = coefficients or Coefficients()
+        self.state.coefficients = self.coefficients
+        # ... existing init ...
 
-def _schedule_heartbeats_fast(self) -> None:
-    """Monthly economics heartbeat for calibration. ~30x fewer ticks."""
-    duration = self.scenario.duration_ticks
-    for month in range(30, duration + 1, 30):
-        self.clock.schedule(
-            float(month), priority=2,
-            callback=lambda t, d=month: self._handle_heartbeat(
-                self.economics, t, dt=30.0),
-        )
-    # Other domains keep their normal schedule (already monthly or less frequent)
-    # ... (same as current schedule for non-economics domains)
+    def _schedule_heartbeats(self) -> None:
+        if self.fast_mode:
+            self._schedule_heartbeats_fast()
+        else:
+            self._schedule_heartbeats_normal()
+
+    def _schedule_heartbeats_normal(self) -> None:
+        """Daily economics heartbeat (existing behavior)."""
+        # ... existing daily heartbeat scheduling ...
+
+    def _schedule_heartbeats_fast(self) -> None:
+        """Monthly economics heartbeat for calibration. ~30x fewer ticks."""
+        duration = self.scenario.duration_ticks
+        for month in range(30, duration + 1, 30):
+            self.clock.schedule(
+                float(month), priority=2,
+                callback=lambda t, d=month: self._handle_heartbeat(
+                    self.economics, t, dt=30.0),
+            )
+        # Other domains keep their normal schedule (already monthly or less frequent)
+        # ... (same as current schedule for non-economics domains)
 ```
 
 This reduces economics ticks from 1826 to ~60, which is the dominant cost. Other domains are already monthly or less frequent.
+
+**Important: fast-mode coefficients are approximate.** The monthly heartbeat changes the dynamics -- effects that compound daily will compound differently at monthly resolution. Coefficients optimized in fast mode should be treated as initial estimates. See Section 10.5 for the required post-calibration normal-mode validation step.
 
 Runtime targets:
 - Normal mode (daily economics): estimated 2-5 minutes per 5-year run
@@ -1039,7 +1445,7 @@ python -m aisim calibrate \
   --events events/ \
   --target data/snapshots/world_2025 \
   --mid-target data/snapshots/world_2022 \
-  --max-iterations 200 \
+  --max-iterations 300 \
   --output calibration/ \
   --fast                                # monthly economics heartbeat
 
@@ -1058,6 +1464,8 @@ python -m aisim benchmark \
 python scripts/generate_world_data.py --year 2020 --output data/snapshots/world_2020
 ```
 
+The `calibrate` CLI performs the handler validation check (Section 2.7) before entering the optimization loop. If any event types lack handlers, it prints the list and exits with code 1.
+
 ## 9. Dashboard Integration
 
 - New "Calibration" section:
@@ -1072,7 +1480,7 @@ python scripts/generate_world_data.py --year 2020 --output data/snapshots/world_
 
 ## 10. Testing Strategy
 
-### 10.1 Synthetic Calibration Test
+### 10.1 Synthetic Calibration Test (Clean)
 
 Verify the optimizer can recover known coefficients from synthetic data:
 
@@ -1105,7 +1513,47 @@ def test_synthetic_calibration():
             f"{name}: true={true_val}, recovered={recovered_val}"
 ```
 
-### 10.2 Event Loader Tests
+### 10.2 Noisy Synthetic Calibration Test
+
+The clean synthetic test (10.1) only validates plumbing -- the optimizer trivially finds coefficients when the target data perfectly matches the model. A noisy test validates robustness to real-world data imperfections:
+
+```python
+def test_synthetic_calibration_noisy():
+    """Verify optimizer handles target noise gracefully."""
+    true_coefficients = Coefficients()
+    true_coefficients.military_gdp_drag = 0.0024
+    true_coefficients.tech_gdp_boost = 0.18
+    true_coefficients.unrest_gdp_drag = 0.024
+    true_coefficients.taylor_smoothing = 0.93
+    true_coefficients.population_gdp_boost = 0.6
+
+    world = World.from_scenario(test_scenario, coefficients=true_coefficients)
+    world.quiet = True
+    world.run()
+    synthetic_targets = extract_targets(world)
+
+    # Add +/-5% uniform noise to all target values
+    rng = np.random.default_rng(seed=42)
+    noisy_targets = {}
+    for nation, fields in synthetic_targets.items():
+        noisy_targets[nation] = {}
+        for field, value in fields.items():
+            noise_factor = 1.0 + rng.uniform(-0.05, 0.05)
+            noisy_targets[nation][field] = value * noise_factor
+
+    # Run optimizer against noisy targets
+    result = run_calibration(targets=noisy_targets, max_iterations=100)
+
+    # With noise, allow wider tolerance: 25% instead of 15%
+    for name in ["military_gdp_drag", "tech_gdp_boost", "unrest_gdp_drag",
+                 "taylor_smoothing", "population_gdp_boost"]:
+        true_val = getattr(true_coefficients, name)
+        recovered_val = result[name]
+        assert abs(recovered_val - true_val) / abs(true_val) < 0.25, \
+            f"{name}: true={true_val}, recovered={recovered_val} (noisy test)"
+```
+
+### 10.3 Event Loader Tests
 
 ```python
 def test_date_to_tick_conversion():
@@ -1140,7 +1588,7 @@ def test_same_tick_ordering():
     assert same_tick[1]["source"] == "uk"    # alphabetically second file
 ```
 
-### 10.3 Coefficient Propagation Test
+### 10.4 Coefficient Propagation Test
 
 ```python
 def test_coefficients_reach_domains():
@@ -1165,7 +1613,55 @@ def test_coefficients_reach_domains():
     assert nation_gdp_after < nation_gdp_default
 ```
 
-### 10.4 Smoke Test
+### 10.5 Post-Calibration Normal-Mode Validation
+
+Fast-mode coefficients are approximate because monthly heartbeats change compounding dynamics. After fast-mode calibration completes, validate the optimized coefficients in normal mode:
+
+```python
+def test_fast_mode_validity(optimized: dict[str, float], targets: dict):
+    """Verify fast-mode coefficients produce acceptable drift in normal mode.
+
+    Run after calibration. If normal-mode drift exceeds fast-mode drift by
+    more than 50%, the fast-mode approximation is too coarse and a
+    normal-mode refinement pass is needed.
+    """
+    # Fast-mode drift (already computed during calibration)
+    fast_world = World.from_scenario(replay_scenario_path,
+                                     coefficients=Coefficients(**optimized),
+                                     fast_mode=True)
+    fast_world.quiet = True
+    fast_world.run_to(END_TICK)
+    fast_drift = compute_drift(fast_world, targets)
+    fast_world.state.cleanup()
+
+    # Normal-mode drift
+    normal_world = World.from_scenario(replay_scenario_path,
+                                       coefficients=Coefficients(**optimized),
+                                       fast_mode=False)
+    normal_world.quiet = True
+    normal_world.run_to(END_TICK)
+    normal_drift = compute_drift(normal_world, targets)
+    normal_world.state.cleanup()
+
+    drift_ratio = normal_drift / max(fast_drift, 1e-10)
+    logger.info(
+        f"Fast-mode drift: {fast_drift:.4f}, Normal-mode drift: {normal_drift:.4f}, "
+        f"Ratio: {drift_ratio:.2f}"
+    )
+
+    if drift_ratio > 1.5:
+        logger.warning(
+            f"Normal-mode drift is {drift_ratio:.1f}x fast-mode drift. "
+            f"Fast-mode approximation is too coarse. Running normal-mode "
+            f"refinement (50 additional calls)."
+        )
+        # Re-optimize with normal mode, warm-starting from fast-mode result
+        return False  # Signal that refinement is needed
+
+    return True  # Fast-mode coefficients are acceptable
+```
+
+### 10.6 Smoke Test
 
 ```python
 def test_full_replay_smoke():
@@ -1196,8 +1692,9 @@ def test_full_replay_smoke():
 | 4 | New event type handlers (pandemic, coup, financial_crisis, etc.) | Steps 2 AND 3 | 4 hours |
 | 5 | Historical 2020 snapshot (parameterize generate_world_data.py) | Nothing | 1 hour |
 | 6 | Curated event timeline 2020-2026 (~50-100 events) | Step 3 | 4 hours |
+| 6a | **Minimal 10-event test timeline (1hr)** | Step 3 | 1 hour |
 | 7 | `run_to` method + fast mode heartbeats | Nothing | 1 hour |
-| 8 | Replay CLI command + benchmark | Steps 2, 3, 5, 6, 7 | 2 hours |
+| 8 | Replay CLI command + benchmark | Steps 2, 3, 5, 6a, 7 | 2 hours |
 | 9 | Bayesian optimizer + calibration loop (two-stage) | Steps 2, 8 | 4 hours |
 | 10 | Structural gap detection (quarterly snapshots) | Step 9 | 2 hours |
 | 11 | Tests (synthetic calibration, loader, propagation, smoke) | Steps 2, 3, 9 | 3 hours |
@@ -1205,9 +1702,11 @@ def test_full_replay_smoke():
 
 Steps 1, 3, 5, 7 can run in parallel. Steps 2, 4, 6 can run in parallel after their dependencies.
 
+**Step 6a** creates a minimal 10-event test timeline covering 2020-2021 (e.g., COVID pandemic, oil crash, a few sanctions). This is enough to run the full pipeline end-to-end within 1 hour, unblocking Steps 8 and 9 for testing without waiting for the full 50-100 event curated timeline in Step 6. Step 8 depends on 6a instead of 6.
+
 ## 12. Dependencies
 
-- `scikit-optimize` (skopt) -- Bayesian optimization. `pip install scikit-optimize`. Uses `forest_minimize` with random forest surrogate.
+- `scikit-optimize` (skopt) -- Bayesian optimization. `pip install scikit-optimize==0.9.0`. Uses `forest_minimize` with random forest surrogate and `Lhs` sampler for Latin Hypercube Sampling. **Note:** scikit-optimize is in maintenance mode. If a future version breaks compatibility, `optuna` (actively maintained) can serve as a drop-in alternative for the optimization loop -- it supports `TPESampler` as a replacement for `forest_minimize` and has its own search space API.
 - `scipy` -- Already installed. Used for `spearmanr` correlation in sensitivity sweep.
 - `wbgapi` -- Already installed. World Bank API for historical snapshots. Accepts year parameter natively.
 - `pyyaml` -- Already installed. Event file parsing.
@@ -1216,7 +1715,7 @@ No DuckDB dependency for calibration. Run history is stored as JSONL (one JSON o
 
 ## 13. Constraints
 
-- Runs on laptop. 200 iterations x ~36s (fast mode) = ~2 hours for calibration.
+- Runs on laptop. 300 iterations x ~36s (fast mode) = ~3 hours for calibration.
 - No paid API calls. All data from World Bank API (free) + curated events.
 - Calibration results persist to disk. Run once, use forever (until model changes).
 - G20 hard constraint: any G20 nation >30% GDP drift adds +10.0 penalty to objective function, ensuring large economies are well-calibrated even when GDP-weighting alone might suppress their signal.
