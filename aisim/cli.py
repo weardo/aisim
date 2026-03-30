@@ -16,6 +16,7 @@ def main(argv: list[str] | None = None) -> None:
     run_parser.add_argument("--quiet", "-q", action="store_true", help="Suppress per-tick output")
     run_parser.add_argument("--sensitivity", help="Run sensitivity analysis on parameter")
     run_parser.add_argument("--runs", type=int, default=10, help="Number of Monte Carlo runs")
+    run_parser.add_argument("--coefficients", help="Path to coefficients YAML file")
 
     args = parser.parse_args(argv)
 
@@ -35,10 +36,16 @@ def _cmd_run(args) -> None:
     from aisim.components.social import Social
     from aisim.components.finance import Finance
 
+    coefficients = None
+    if args.coefficients:
+        from aisim.calibration.coefficients import load_coefficients
+        coefficients = load_coefficients(args.coefficients)
+
     world = World.from_scenario(
         args.scenario,
         output_path=args.output,
         parquet_dir=args.parquet_dir,
+        coefficients=coefficients,
     )
 
     if args.ticks:

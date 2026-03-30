@@ -67,8 +67,9 @@ def run(
     ticks: int | None = None,
     output_path: str | None = None,
     parquet_dir: str | None = None,
+    coefficients=None,
 ) -> Result:
-    world = World.from_scenario(scenario_path, output_path=output_path, parquet_dir=parquet_dir)
+    world = World.from_scenario(scenario_path, output_path=output_path, parquet_dir=parquet_dir, coefficients=coefficients)
     if ticks:
         world.scenario.duration_ticks = ticks
     world.quiet = True
