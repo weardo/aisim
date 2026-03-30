@@ -1,0 +1,18 @@
+events:
+  - date: "2023-08-23"
+    type: "coup"
+    source: "niger"
+    target: null
+    payload: { trigger: "military_coup" }
+
+  - date: "2023-11-19"
+    type: "regime_change"
+    source: "argentina"
+    target: null
+    payload: { trigger: "milei_elected", policy_shift: "libertarian" }
+
+  - date: "2023-07-01"
+    type: "trade_policy_change"
+    source: "india"
+    target: null
+    payload: { trigger: "rice_export_ban" }

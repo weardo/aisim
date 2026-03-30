@@ -1,0 +1,18 @@
+events:
+  - date: "2023-03-10"
+    type: "financial_crisis"
+    source: "usa"
+    target: null
+    payload: { trigger: "SVB_collapse", severity: "moderate", sector: "banking" }
+
+  - date: "2023-03-15"
+    type: "financial_crisis"
+    source: "switzerland"
+    target: null
+    payload: { trigger: "credit_suisse_collapse", severity: "moderate" }
+
+  - date: "2023-05-01"
+    type: "rate_hike"
+    source: "usa"
+    target: null
+    payload: { amount: 0.0025 }

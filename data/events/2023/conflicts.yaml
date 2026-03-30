@@ -1,0 +1,48 @@
+events:
+  - date: "2023-04-15"
+    type: "war_declared"
+    source: "sudan"
+    target: null
+    payload: { theater: "khartoum", parties: ["SAF", "RSF"] }
+
+  - date: "2023-04-15"
+    type: "migration_wave"
+    source: "sudan"
+    target: "egypt"
+    payload: { migrants: 500000 }
+
+  - date: "2023-04-15"
+    type: "migration_wave"
+    source: "sudan"
+    target: "ethiopia"
+    payload: { migrants: 300000 }
+
+  - date: "2023-10-07"
+    type: "war_declared"
+    source: "israel"
+    target: null
+    payload: { theater: "gaza", trigger: "hamas_attack" }
+
+  - date: "2023-10-10"
+    type: "military_buildup"
+    source: "israel"
+    target: null
+    payload: { trigger: "gaza_ground_operation" }
+
+  - date: "2023-10-15"
+    type: "sanction_imposed"
+    source: "usa"
+    target: "iran_islamic_rep"
+    payload: { severity: "heavy", sectors: ["oil", "finance"] }
+
+  - date: "2023-11-19"
+    type: "energy_crisis"
+    source: "egypt"
+    target: null
+    payload: { trigger: "red_sea_houthi_attacks", shipping_disruption: 0.70 }
+
+  - date: "2023-11-19"
+    type: "trade_policy_change"
+    source: "saudi_arabia"
+    target: null
+    payload: { trigger: "red_sea_shipping_reroute", trade_disruption: 0.15 }

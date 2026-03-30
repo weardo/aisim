@@ -1,0 +1,30 @@
+events:
+  - date: "2020-03-15"
+    type: "rate_cut"
+    source: "usa"
+    target: null
+    payload: { amount: 0.01, reason: "covid_emergency" }
+
+  - date: "2020-03-23"
+    type: "rate_cut"
+    source: "uk"
+    target: null
+    payload: { amount: 0.0065 }
+
+  - date: "2020-03-27"
+    type: "infrastructure_investment"
+    source: "usa"
+    target: null
+    payload: { name: "CARES Act", amount: 2.2e12 }
+
+  - date: "2020-06-01"
+    type: "protest"
+    source: "usa"
+    target: null
+    payload: { trigger: "george_floyd", intensity: 0.7 }
+
+  - date: "2020-11-03"
+    type: "social_media_trend"
+    source: "usa"
+    target: null
+    payload: { topic: "election_polarization", intensity: 0.8 }

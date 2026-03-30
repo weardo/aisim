@@ -1,0 +1,18 @@
+events:
+  - date: "2026-01-15"
+    type: "trade_war"
+    source: "usa"
+    target: "china"
+    payload: { trigger: "chip_tariff_25pct", sectors: ["semiconductors"] }
+
+  - date: "2026-02-01"
+    type: "energy_crisis"
+    source: "germany"
+    target: null
+    payload: { trigger: "energy_prices_elevated" }
+
+  - date: "2026-03-01"
+    type: "social_media_trend"
+    source: "usa"
+    target: null
+    payload: { topic: "ai_job_displacement", intensity: 0.7 }

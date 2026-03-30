@@ -1,0 +1,30 @@
+events:
+  - date: "2025-01-01"
+    type: "infrastructure_investment"
+    source: "usa"
+    target: null
+    payload: { name: "AI_infrastructure_boom", amount: 700e9 }
+
+  - date: "2025-03-01"
+    type: "military_buildup"
+    source: "russia"
+    target: null
+    payload: { trigger: "defense_budget_38pct", spending_increase: 0.38 }
+
+  - date: "2025-06-01"
+    type: "tech_breakthrough"
+    source: "usa"
+    target: null
+    payload: { name: "AI_agents_mainstream", sector: "technology" }
+
+  - date: "2025-07-01"
+    type: "climate_agreement"
+    source: "brazil"
+    target: null
+    payload: { name: "BRICS_summit_rio" }
+
+  - date: "2025-10-01"
+    type: "trade_policy_change"
+    source: "saudi_arabia"
+    target: null
+    payload: { trigger: "BRICS_unit_pilot", de_dollarization: true }

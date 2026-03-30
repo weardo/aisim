@@ -1,0 +1,54 @@
+events:
+  - date: "2022-03-01"
+    type: "energy_crisis"
+    source: "italy"
+    target: null
+    payload: { trigger: "russian_gas_dependency" }
+
+  - date: "2022-03-01"
+    type: "energy_crisis"
+    source: "france"
+    target: null
+    payload: { trigger: "european_energy_crisis" }
+
+  - date: "2022-05-01"
+    type: "rate_hike"
+    source: "usa"
+    target: null
+    payload: { amount: 0.005, reason: "inflation_fighting" }
+
+  - date: "2022-06-01"
+    type: "rate_hike"
+    source: "usa"
+    target: null
+    payload: { amount: 0.0075, reason: "aggressive_tightening" }
+
+  - date: "2022-07-01"
+    type: "rate_hike"
+    source: "uk"
+    target: null
+    payload: { amount: 0.005 }
+
+  - date: "2022-07-01"
+    type: "financial_crisis"
+    source: "sri_lanka"
+    target: null
+    payload: { trigger: "sovereign_default", severity: "extreme" }
+
+  - date: "2022-09-01"
+    type: "market_crash"
+    source: "uk"
+    target: null
+    payload: { trigger: "truss_mini_budget" }
+
+  - date: "2022-10-01"
+    type: "trade_policy_change"
+    source: "usa"
+    target: "china"
+    payload: { trigger: "chip_export_controls", sectors: ["semiconductors"] }
+
+  - date: "2022-11-25"
+    type: "protest"
+    source: "china"
+    target: null
+    payload: { trigger: "zero_covid_protests", intensity: 0.5 }

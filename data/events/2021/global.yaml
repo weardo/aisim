@@ -1,0 +1,48 @@
+events:
+  - date: "2021-01-06"
+    type: "protest"
+    source: "usa"
+    target: null
+    payload: { trigger: "capitol_attack", intensity: 0.6 }
+
+  - date: "2021-03-23"
+    type: "trade_policy_change"
+    source: "usa"
+    target: null
+    payload: { trigger: "suez_canal_blockage", trade_disruption: 0.05 }
+
+  - date: "2021-09-20"
+    type: "financial_crisis"
+    source: "china"
+    target: null
+    payload: { trigger: "evergrande_default", severity: "moderate" }
+
+  - date: "2021-10-01"
+    type: "energy_crisis"
+    source: "uk"
+    target: null
+    payload: { trigger: "natural_gas_shortage" }
+
+  - date: "2021-10-01"
+    type: "energy_crisis"
+    source: "germany"
+    target: null
+    payload: { trigger: "natural_gas_shortage" }
+
+  - date: "2021-11-13"
+    type: "climate_agreement"
+    source: "uk"
+    target: null
+    payload: { name: "COP26_Glasgow", signatories: 197 }
+
+  - date: "2021-09-15"
+    type: "military_buildup"
+    source: "australia"
+    target: null
+    payload: { trigger: "AUKUS_submarine_deal" }
+
+  - date: "2021-12-01"
+    type: "trade_policy_change"
+    source: "china"
+    target: null
+    payload: { trigger: "supply_chain_crisis", trade_disruption: 0.08 }

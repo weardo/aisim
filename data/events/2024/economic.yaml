@@ -1,0 +1,30 @@
+events:
+  - date: "2024-03-01"
+    type: "rate_cut"
+    source: "switzerland"
+    target: null
+    payload: { amount: 0.0025, reason: "first_major_cut" }
+
+  - date: "2024-06-01"
+    type: "rate_cut"
+    source: "canada"
+    target: null
+    payload: { amount: 0.0025 }
+
+  - date: "2024-09-18"
+    type: "rate_cut"
+    source: "usa"
+    target: null
+    payload: { amount: 0.005, reason: "easing_cycle_begins" }
+
+  - date: "2024-08-01"
+    type: "market_crash"
+    source: "japan"
+    target: null
+    payload: { trigger: "yen_carry_trade_unwind", severity: 0.12 }
+
+  - date: "2024-01-01"
+    type: "trade_policy_change"
+    source: "china"
+    target: null
+    payload: { trigger: "rare_earth_export_controls" }

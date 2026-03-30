@@ -1,0 +1,42 @@
+events:
+  - date: "2024-04-13"
+    type: "military_buildup"
+    source: "iran_islamic_rep"
+    target: "israel"
+    payload: { trigger: "drone_missile_attack", intensity: "major" }
+
+  - date: "2024-04-19"
+    type: "military_buildup"
+    source: "israel"
+    target: "iran_islamic_rep"
+    payload: { trigger: "retaliatory_strike" }
+
+  - date: "2024-06-01"
+    type: "regulation_passed"
+    source: "germany"
+    target: null
+    payload: { name: "EU_AI_Act", sector: "technology" }
+
+  - date: "2024-08-06"
+    type: "military_buildup"
+    source: "ukraine"
+    target: "russia"
+    payload: { trigger: "kursk_offensive" }
+
+  - date: "2024-11-05"
+    type: "social_media_trend"
+    source: "usa"
+    target: null
+    payload: { topic: "us_election_2024", intensity: 0.9 }
+
+  - date: "2024-12-08"
+    type: "regime_change"
+    source: "syrian_arab_republic"
+    target: null
+    payload: { trigger: "assad_falls" }
+
+  - date: "2024-10-01"
+    type: "trade_policy_change"
+    source: "usa"
+    target: "china"
+    payload: { trigger: "chip_restrictions_tightened" }

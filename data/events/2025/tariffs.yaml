@@ -1,0 +1,30 @@
+events:
+  - date: "2025-01-20"
+    type: "trade_war"
+    source: "usa"
+    target: "china"
+    payload: { tariff_rate: 0.25, sectors: ["all"] }
+
+  - date: "2025-02-01"
+    type: "trade_war"
+    source: "usa"
+    target: "canada"
+    payload: { tariff_rate: 0.25, sectors: ["all"] }
+
+  - date: "2025-02-01"
+    type: "trade_war"
+    source: "usa"
+    target: "mexico"
+    payload: { tariff_rate: 0.25, sectors: ["all"] }
+
+  - date: "2025-04-02"
+    type: "trade_war"
+    source: "usa"
+    target: null
+    payload: { trigger: "liberation_day_tariffs", tariff_rate: 0.10, scope: "global" }
+
+  - date: "2025-04-10"
+    type: "trade_war"
+    source: "china"
+    target: "usa"
+    payload: { trigger: "retaliation", tariff_rate: 0.125 }
