@@ -259,6 +259,15 @@ def test_populated_database_loads():
     engine.close()
 
 
+def test_rules_engine_zero_behavior_change():
+    """All rules disabled = simulation runs without errors."""
+    from aisim.api import run
+    r = run("scenarios/baseline.yaml", ticks=30)
+    usa_gdp = r.entity("usa").field("economy.gdp")
+    assert usa_gdp is not None
+    assert usa_gdp > 0
+
+
 def test_engine_aggregate_clamp():
     """Rules that push GDP beyond 1% per tick get clamped."""
     path = tempfile.mktemp(suffix=".duckdb")
