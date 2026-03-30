@@ -192,7 +192,7 @@ class EconomicsDomain:
 
     def _handle_infrastructure(self, event: SimEvent, world: WorldState) -> list[StateChange]:
         changes: list[StateChange] = []
-        amount = event.payload.get("amount", 0)
+        amount = float(event.payload.get("amount", 0))
         eid = event.source
         econ = world.get_component(eid, Economy)
         if econ and amount > 0:
