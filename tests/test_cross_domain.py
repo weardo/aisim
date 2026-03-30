@@ -139,6 +139,52 @@ def test_high_rates_drag_gdp():
     assert actual_growth < baseline_growth
 
 
+def test_custom_coefficients_change_gdp():
+    """Different coefficients should produce different GDP."""
+    from aisim.calibration.coefficients import Coefficients
+
+    ws1 = WorldState()
+    eid1 = _make_full_entity(ws1, spending_gdp_ratio=0.06, active_conflicts=0)
+    domain1 = EconomicsDomain()
+    graph1 = DependencyGraph()
+    old_gdp1 = ws1.get_component(eid1, Economy).gdp
+    domain1.update_continuous(ws1, dt=30.0, graph=graph1)
+    growth1 = ws1.get_component(eid1, Economy).gdp - old_gdp1
+
+    ws2 = WorldState()
+    ws2.coefficients = Coefficients(military_gdp_drag=0.01)
+    eid2 = _make_full_entity(ws2, spending_gdp_ratio=0.06, active_conflicts=0)
+    domain2 = EconomicsDomain()
+    graph2 = DependencyGraph()
+    old_gdp2 = ws2.get_component(eid2, Economy).gdp
+    domain2.update_continuous(ws2, dt=30.0, graph=graph2)
+    growth2 = ws2.get_component(eid2, Economy).gdp - old_gdp2
+
+    assert growth2 < growth1
+
+
+def test_taylor_smoothing_coefficient():
+    from aisim.calibration.coefficients import Coefficients
+    from aisim.domains.finance import FinanceDomain
+
+    ws = WorldState()
+    ws.coefficients = Coefficients(taylor_smoothing=0.50)
+    eid = _make_full_entity(ws, interest_rate=0.01, inflation=0.10)
+    domain = FinanceDomain()
+    graph = DependencyGraph()
+    domain.update_continuous(ws, dt=7.0, graph=graph)
+    fast_rate = ws.get_component(eid, Finance).interest_rate
+
+    ws2 = WorldState()
+    ws2.coefficients = Coefficients(taylor_smoothing=0.99)
+    eid2 = _make_full_entity(ws2, interest_rate=0.01, inflation=0.10)
+    domain2 = FinanceDomain()
+    domain2.update_continuous(ws2, dt=7.0, graph=graph)
+    slow_rate = ws2.get_component(eid2, Finance).interest_rate
+
+    assert fast_rate > slow_rate
+
+
 def test_scale_guard_prevents_runaway():
     """Even with extreme inputs, GDP doesn't change more than 1% per day."""
     ws = WorldState()
