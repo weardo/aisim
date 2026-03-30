@@ -1,7 +1,7 @@
 name: "Historical Replay 2020-2022"
 start_date: "2020-01-01"
 duration_ticks: 1095
-base_data: "data/world_2026"
+base_data: "data/snapshots/world_2020"
 event_database: "data/events"
 
 outputs:
