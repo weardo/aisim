@@ -1,0 +1,20 @@
+metadata:
+  description: "COVID-19 pandemic events"
+
+events:
+  - date: "2020-03-11"
+    type: "pandemic"
+    source: "china"
+    target: null
+    payload:
+      name: "COVID-19"
+      severity: "extreme"
+      gdp_shock: -0.05
+
+  - date: "2020-04-20"
+    type: "energy_crisis"
+    source: "saudi_arabia"
+    target: null
+    payload:
+      trigger: "oil_price_crash"
+      price_change: -0.60

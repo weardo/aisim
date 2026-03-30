@@ -1,0 +1,65 @@
+metadata:
+  description: "Russia-Ukraine War and Western sanctions"
+
+events:
+  - date: "2022-02-24"
+    type: "war_declared"
+    source: "russia"
+    target: "ukraine"
+    payload:
+      theater: "eastern_europe"
+      intensity: "full_scale"
+
+  - date: "2022-02-25"
+    type: "sanction_imposed"
+    source: "usa"
+    target: "russia"
+    payload:
+      severity: "heavy"
+      sectors: ["finance", "technology"]
+
+  - date: "2022-02-27"
+    type: "sanction_imposed"
+    source: "uk"
+    target: "russia"
+    payload:
+      severity: "heavy"
+      sectors: ["finance", "oligarchs"]
+
+  - date: "2022-03-01"
+    type: "sanction_imposed"
+    source: "germany"
+    target: "russia"
+    payload:
+      severity: "moderate"
+      sectors: ["energy"]
+
+  - date: "2022-03-15"
+    type: "sanction_imposed"
+    source: "japan"
+    target: "russia"
+    payload:
+      severity: "moderate"
+      sectors: ["technology"]
+
+  - date: "2022-06-01"
+    type: "energy_crisis"
+    source: "germany"
+    target: null
+    payload:
+      trigger: "russian_gas_cutoff"
+
+  - date: "2022-07-01"
+    type: "sanction_imposed"
+    source: "usa"
+    target: "russia"
+    payload:
+      severity: "heavy"
+      sectors: ["energy", "gold"]
+
+  - date: "2022-10-01"
+    type: "military_buildup"
+    source: "russia"
+    target: null
+    payload:
+      trigger: "mobilization"

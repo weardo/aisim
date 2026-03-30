@@ -1,0 +1,14 @@
+events:
+  - date: "2021-02-01"
+    type: "military_buildup"
+    source: "myanmar"
+    target: null
+    payload:
+      trigger: "coup"
+
+  - date: "2021-08-15"
+    type: "regime_change"
+    source: "afghanistan"
+    target: null
+    payload:
+      trigger: "taliban_takeover"
