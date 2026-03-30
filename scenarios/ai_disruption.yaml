@@ -1,0 +1,82 @@
+name: "AI Economic Disruption"
+start_date: "2026-01-01"
+duration_ticks: 730
+base_data: "data/world_2026"
+
+events:
+  - tick: 1
+    type: "tech_breakthrough"
+    source: "usa"
+    target: null
+    payload:
+      name: "AGI_breakthrough"
+      sector: "technology"
+
+  - tick: 30
+    type: "infrastructure_investment"
+    source: "usa"
+    target: null
+    payload:
+      name: "AI_datacenter_buildout"
+      amount: 500000000000
+
+  - tick: 60
+    type: "social_media_trend"
+    source: "usa"
+    target: null
+    payload:
+      topic: "ai_mass_unemployment"
+      intensity: 0.8
+
+  - tick: 90
+    type: "regulation_passed"
+    source: "germany"
+    target: null
+    payload:
+      name: "EU_AI_Safety_Act_v2"
+
+  - tick: 120
+    type: "trade_war"
+    source: "usa"
+    target: "china"
+    payload:
+      tariff_rate: 0.50
+      sectors: ["AI_chips"]
+
+  - tick: 180
+    type: "protest"
+    source: "usa"
+    target: null
+    payload:
+      trigger: "tech_worker_displacement"
+      intensity: 0.6
+
+  - tick: 180
+    type: "protest"
+    source: "uk"
+    target: null
+    payload:
+      trigger: "ai_unemployment"
+      intensity: 0.5
+
+  - tick: 365
+    type: "infrastructure_investment"
+    source: "china"
+    target: null
+    payload:
+      name: "AI_national_program"
+      amount: 300000000000
+
+  - tick: 500
+    type: "social_media_trend"
+    source: "india"
+    target: null
+    payload:
+      topic: "ai_services_disruption"
+      intensity: 0.7
+
+outputs:
+  - entity: "usa"
+    fields: ["economy.gdp", "economy.unemployment"]
+  - entity: "china"
+    fields: ["economy.gdp", "technology.innovation_index"]

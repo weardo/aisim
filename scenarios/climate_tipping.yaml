@@ -1,0 +1,76 @@
+name: "Climate Tipping Point"
+start_date: "2026-01-01"
+duration_ticks: 1095
+base_data: "data/world_2026"
+
+events:
+  - tick: 90
+    type: "natural_disaster"
+    source: "india"
+    target: null
+    payload:
+      trigger: "extreme_monsoon"
+
+  - tick: 180
+    type: "natural_disaster"
+    source: "usa"
+    target: null
+    payload:
+      trigger: "category_5_hurricane"
+
+  - tick: 270
+    type: "natural_disaster"
+    source: "australia"
+    target: null
+    payload:
+      trigger: "megafire_season"
+
+  - tick: 365
+    type: "natural_disaster"
+    source: "brazil"
+    target: null
+    payload:
+      trigger: "amazon_drought"
+
+  - tick: 365
+    type: "climate_agreement"
+    source: "germany"
+    target: null
+    payload:
+      name: "Emergency_Climate_Summit"
+
+  - tick: 500
+    type: "natural_disaster"
+    source: "pakistan"
+    target: null
+    payload:
+      trigger: "super_flood"
+
+  - tick: 500
+    type: "migration_wave"
+    source: "pakistan"
+    target: "india"
+    payload:
+      migrants: 2000000
+
+  - tick: 730
+    type: "natural_disaster"
+    source: "nigeria"
+    target: null
+    payload:
+      trigger: "desertification_crisis"
+
+  - tick: 730
+    type: "energy_crisis"
+    source: "saudi_arabia"
+    target: null
+    payload:
+      trigger: "oil_demand_collapse_renewables"
+
+outputs:
+  - entity: "india"
+    fields: ["economy.gdp", "demographics.population"]
+  - entity: "usa"
+    fields: ["economy.gdp"]
+  - entity: "brazil"
+    fields: ["economy.gdp", "climate.co2_emissions"]

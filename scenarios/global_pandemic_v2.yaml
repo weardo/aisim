@@ -1,0 +1,67 @@
+name: "Global Pandemic v2"
+start_date: "2026-01-01"
+duration_ticks: 730
+base_data: "data/world_2026"
+
+events:
+  - tick: 30
+    type: "pandemic"
+    source: "indonesia"
+    target: null
+    payload:
+      name: "Novel_pathogen"
+      gdp_shock: -0.03
+      severity: "severe"
+
+  - tick: 60
+    type: "rate_cut"
+    source: "usa"
+    target: null
+    payload:
+      amount: 0.005
+
+  - tick: 60
+    type: "rate_cut"
+    source: "uk"
+    target: null
+    payload:
+      amount: 0.005
+
+  - tick: 90
+    type: "infrastructure_investment"
+    source: "usa"
+    target: null
+    payload:
+      name: "Pandemic_stimulus"
+      amount: 3000000000000
+
+  - tick: 120
+    type: "trade_policy_change"
+    source: "china"
+    target: null
+    payload:
+      trigger: "supply_chain_disruption"
+      trade_disruption: 0.15
+
+  - tick: 180
+    type: "protest"
+    source: "brazil"
+    target: null
+    payload:
+      trigger: "lockdown_protests"
+      intensity: 0.6
+
+  - tick: 365
+    type: "tech_breakthrough"
+    source: "usa"
+    target: null
+    payload:
+      name: "Rapid_vaccine_platform"
+
+outputs:
+  - entity: "usa"
+    fields: ["economy.gdp"]
+  - entity: "indonesia"
+    fields: ["economy.gdp"]
+  - entity: "china"
+    fields: ["economy.gdp"]
