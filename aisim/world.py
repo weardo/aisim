@@ -220,6 +220,42 @@ class World:
                 callback=lambda t, e=event: self._handle_scheduled_event(e),
             )
 
+        # Load events from event database if specified
+        if self.scenario.event_database and os.path.isdir(self.scenario.event_database):
+            from aisim.data.events import load_event_timeline, validate_event_names
+
+            raw_events = load_event_timeline(
+                self.scenario.event_database,
+                start_date=self.scenario.start_date,
+            )
+
+            # Validate names against registry
+            known_names = set(self.registry._name_to_id.keys())
+            resolved, unresolved = validate_event_names(raw_events, known_names)
+
+            if unresolved:
+                import warnings
+                warnings.warn(f"Unresolved entity names in events: {unresolved}")
+
+            # Schedule resolved events
+            for event_def in resolved:
+                source_id = self.registry.id_of(event_def["source"])
+                raw_target = event_def.get("target")
+                target_id = self.registry.id_of(raw_target) if raw_target else None
+                tick = float(event_def["tick"])
+
+                event = SimEvent(
+                    time=tick, priority=event_def.get("priority", 1),
+                    event_type=event_def["type"],
+                    source=source_id, target=target_id,
+                    payload=event_def.get("payload", {}),
+                    caused_by=[],
+                )
+                self.clock.schedule(
+                    event.time, priority=event.priority,
+                    callback=lambda t, e=event: self._handle_scheduled_event(e),
+                )
+
     def _schedule_heartbeats(self) -> None:
         duration = self.scenario.duration_ticks
 
@@ -394,6 +430,28 @@ class World:
         self.clock.advance_to(float(self.scenario.duration_ticks))
         if self._recorder is not None:
             self._recorder.close()
+
+    def run_to(self, tick: float) -> None:
+        """Run simulation up to a specific tick (for mid-point calibration).
+
+        Can be called multiple times with increasing ticks.
+        Do not mix with run() — they are mutually exclusive.
+        """
+        if not self._heartbeats_scheduled:
+            self._schedule_heartbeats()
+            self._heartbeats_scheduled = True
+        self.clock.advance_to(tick)
+
+    def cleanup(self) -> None:
+        """Clean up resources. Call after extracting results from calibration runs."""
+        self.close()
+        # Clean up esper world context to prevent memory leaks
+        try:
+            import esper
+            esper.switch_world(self.state._world_name)
+            esper._entities.clear()
+        except Exception:
+            pass
 
     def close(self) -> None:
         self.provenance.close()
