@@ -1,6 +1,6 @@
 # Historical Replay + Auto-Calibration System
 
-**Design Spec v3.0 — 2026-03-30**
+**Design Spec v4.0 — 2026-03-30**
 
 ## 1. Overview
 
@@ -11,7 +11,7 @@ Stage 1: REPLAY            Stage 2: CALIBRATE           Stage 3: PROJECT
 Load 2020 snapshot         Two-stage optimization:       Continue from
 Play real events           (a) Sensitivity sweep (LHS)   calibrated state
 2020 -> 2025               (b) forest_minimize top 8-10  into future
-                           300 calls ~ 3hrs
+                           ~560-760 calls ~ 6-8hrs
                            Flags structural gaps
 ```
 
@@ -249,7 +249,7 @@ def validate_event_names(
     """
     unresolved = []
     resolved_names = []
-    known_names = set(registry.all_names())
+    known_names = set(registry._name_to_id.keys())
 
     for event in events:
         for field in ("source", "target"):
@@ -313,17 +313,25 @@ def validate_event_handlers(
         )
 ```
 
-The `_get_all_handler_types()` method on World collects event types from all domain `_EVENT_HANDLERS` dispatch tables:
+The `_get_all_handler_types()` method on World collects event types from all domain handlers. It checks both the new `_EVENT_HANDLERS` dispatch tables and the legacy `event_types` attribute, since not all domains have been migrated yet:
 
 ```python
 def _get_all_handler_types(self) -> set[str]:
-    """Collect all event types handled by any domain."""
+    """Collect all event types handled by any domain.
+
+    Checks both _EVENT_HANDLERS (new dispatch-table pattern) and
+    event_types (legacy attribute) to support incremental migration.
+    """
     all_types = set()
     for domain in self.domains:
         if hasattr(domain, "_EVENT_HANDLERS"):
             all_types.update(domain._EVENT_HANDLERS.keys())
+        if hasattr(domain, "event_types"):
+            all_types.update(domain.event_types)
     return all_types
 ```
+
+> **Note:** Always update `event_types` alongside `_EVENT_HANDLERS` until all domains have been fully migrated to the dispatch-table pattern. See Section 11.1 pre-requisites.
 
 The calibration CLI also runs this check explicitly before entering the optimization loop:
 
@@ -409,6 +417,35 @@ class Coefficients:
     # Geopolitics <- Military: deterrence effect from military capability
     deterrence_decay_bonus: float = 0.005
 ```
+
+### 3.1a Coefficient-to-Code Mapping
+
+Each coefficient maps to a specific hardcoded constant in the current codebase. This table provides the exact file, line context, and current value for each:
+
+| Coefficient | File | Current Hardcoded Value | Code Context |
+|------------|------|------------------------|-------------|
+| `military_gdp_drag` | `aisim/domains/economics.py` | `0.002` | `cross_domain -= 0.002 * excess_spending * econ.gdp * dt / 365.0` |
+| `war_gdp_drag` | `aisim/domains/economics.py` | `0.01` | `cross_domain -= 0.01 * econ.gdp * dt / 365.0` (per active conflict) |
+| `energy_inflation_pass` | `aisim/domains/economics.py` | `0.003` | `econ.inflation += 0.003 * energy_price_delta` |
+| `unrest_gdp_drag` | `aisim/domains/economics.py` | `0.02` | `cross_domain -= 0.02 * unrest_level * econ.gdp * dt / 365.0` |
+| `instability_gdp_drag` | `aisim/domains/economics.py` | `0.03` | `cross_domain -= 0.03 * instability * econ.gdp * dt / 365.0` |
+| `tech_gdp_boost` | `aisim/domains/economics.py` | `0.15` | `cross_domain += 0.15 * rd_intensity * econ.gdp * dt / 365.0` |
+| `digital_infra_boost` | `aisim/domains/economics.py` | `0.001` | `cross_domain += 0.001 * digital_infra * econ.gdp * dt / 365.0` |
+| `interest_rate_gdp_drag` | `aisim/domains/economics.py` | `0.004` | `cross_domain -= 0.004 * real_rate * econ.gdp * dt / 365.0` |
+| `climate_gdp_drag` | `aisim/domains/economics.py` | `0.005` | `cross_domain -= 0.005 * climate_risk * econ.gdp * dt / 365.0` |
+| `corruption_gdp_drag` | `aisim/domains/economics.py` | `0.005` | `cross_domain -= 0.005 * corruption * econ.gdp * dt / 365.0` |
+| `business_freedom_boost` | `aisim/domains/economics.py` | `0.005` | `cross_domain += 0.005 * biz_freedom * econ.gdp * dt / 365.0` |
+| `population_gdp_boost` | `aisim/domains/economics.py` | `0.5` | `cross_domain += 0.5 * labor_force_growth * econ.gdp * dt / 365.0` |
+| `aging_gdp_drag` | `aisim/domains/economics.py` | `0.001` | `cross_domain -= 0.001 * aging_excess * econ.gdp * dt / 365.0` |
+| `taylor_smoothing` | `aisim/domains/finance.py` | `0.95` | `new_rate = 0.95 * current_rate + 0.05 * taylor_target` |
+| `exchange_rate_pressure` | `aisim/domains/finance.py` | `0.00005` | `fx_delta = 0.00005 * fundamentals_gap` |
+| `unemployment_unrest` | `aisim/domains/social.py` | `0.15` | `unrest_delta += 0.15 * excess_unemployment` |
+| `inflation_unrest` | `aisim/domains/social.py` | `0.10` | `unrest_delta += 0.10 * excess_inflation` |
+| `disinformation_trust` | `aisim/domains/social.py` | `0.001` | `trust_delta -= 0.001 * disinfo_level` |
+| `stock_market_trust` | `aisim/domains/social.py` | `0.05` | `trust_delta += 0.05 * stock_market_return` |
+| `renewable_emission_reduction` | `aisim/domains/climate.py` | `0.003` | `emission_delta -= 0.003 * renewable_share` |
+| `tech_military_boost` | `aisim/domains/military.py` | `0.0001` | `capability_delta += 0.0001 * tech_level` |
+| `deterrence_decay_bonus` | `aisim/domains/geopolitics.py` | `0.005` | `decay_bonus = 0.005 * military_capability` |
 
 ### 3.2 Storage on World and WorldState
 
@@ -557,7 +594,7 @@ def sensitivity_sweep(n_samples: int = 100) -> list[str]:
 
     # Latin Hypercube Sampling for uniform 22-D coverage
     lhs = Lhs(criterion="maximin", iterations=1000)
-    sample_points = lhs.generate(space, n_samples)
+    sample_points = lhs.generate(space, n_samples, random_state=42)
 
     samples = []
     objectives = []
@@ -576,21 +613,22 @@ def sensitivity_sweep(n_samples: int = 100) -> list[str]:
 
     # Bootstrap CI filtering: exclude coefficients whose CI includes zero
     reliable = set()
+    rng = np.random.default_rng(42)
     for name in param_names:
         param_values = np.array([s[name] for s in samples])
         obj_values = np.array(objectives)
         boot_rhos = []
         for _ in range(1000):
-            idx = np.random.randint(0, n_samples, size=n_samples)
+            idx = rng.integers(0, n_samples, size=n_samples)
             r, _ = spearmanr(param_values[idx], obj_values[idx])
             boot_rhos.append(abs(r))
         ci_lo, ci_hi = np.percentile(boot_rhos, [2.5, 97.5])
-        if ci_lo > 0.0:
+        if ci_lo > 0.05:
             reliable.add(name)
         else:
             logger.info(
                 f"Excluding {name}: bootstrap 95%% CI [{ci_lo:.3f}, {ci_hi:.3f}] "
-                f"includes zero"
+                f"below threshold (ci_lo <= 0.05)"
             )
 
     # Select top 8-10 by absolute correlation, only from reliable set
@@ -601,8 +639,29 @@ def sensitivity_sweep(n_samples: int = 100) -> list[str]:
     )
     active_params = [name for name, _ in sorted_params[:10]]
 
-    log_sensitivity_results(sorted_params)
+    for name, rho in sorted_params:
+        status = "ACTIVE" if name in active_params else "fixed"
+        logger.info(f"  {name}: |rho|={rho:.3f} [{status}]")
     return active_params
+```
+
+### 4.2a Identifiability Constraints
+
+**Problem:** The 50-100 curated historical events are insufficient to independently constrain all 22 coefficients. Many coefficients share similar effect pathways (e.g., multiple drags on GDP), making their individual contributions unidentifiable from aggregate drift scores alone.
+
+**Mitigation strategy:**
+
+1. **Only optimize statistically significant coefficients.** The Stage A sensitivity sweep identifies which coefficients actually influence the objective. Coefficients whose bootstrap CI does not clear the threshold (ci_lo > 0.05) are treated as **literature values** -- fixed at their defaults derived from published economic research (Dunne-Tian, Griliches, DICE, etc.). This typically reduces the active set to 8-10 coefficients, which 200 optimization calls can adequately explore.
+
+2. **Use quarterly GDP as intermediate checkpoints.** Where quarterly GDP data is available (IMF World Economic Outlook publishes quarterly estimates for major economies), add intermediate drift targets at 90-tick intervals. This provides ~20 additional constraint points beyond the mid-point and end-point snapshots, improving identifiability for time-dependent coefficients.
+
+3. **Accept partial calibration.** Not all 22 coefficients need to be optimized. Coefficients with low sensitivity are by definition not constraining the model's fit -- their literature default values are adequate. Report which coefficients are "literature-fixed" vs "data-calibrated" in the confidence output.
+
+```python
+# In the sensitivity sweep output, classify each coefficient:
+# - "data-calibrated": active in Stage B, optimized against historical data
+# - "literature-fixed": sensitivity below threshold, kept at published default
+# - "excluded-correlated": removed due to effect correlation with another coefficient
 ```
 
 **Stage B: Forest-Based Optimization (200 calls)**
@@ -611,12 +670,14 @@ Optimize only the active coefficients using `skopt.forest_minimize` (random fore
 
 ```python
 from skopt import forest_minimize
+from skopt.callbacks import CheckpointSaver
 from skopt.space import Real
 
 def optimize(active_params: list[str]) -> tuple[dict[str, float], OptimizeResult]:
     """Optimize active coefficients, fix rest at defaults.
 
     Returns (all_coefficient_values, skopt_result).
+    Checkpoints are saved every iteration to allow resumption after crashes.
     """
     defaults = Coefficients()
     fixed = {
@@ -635,6 +696,9 @@ def optimize(active_params: list[str]) -> tuple[dict[str, float], OptimizeResult
         all_values.update(dict(zip(active_params, values)))
         return run_objective(all_values)
 
+    checkpoint_path = "calibration/checkpoint.pkl"
+    checkpoint_saver = CheckpointSaver(checkpoint_path, compress=9)
+
     result = forest_minimize(
         func=objective,
         dimensions=search_space,
@@ -642,6 +706,7 @@ def optimize(active_params: list[str]) -> tuple[dict[str, float], OptimizeResult
         n_random_starts=30,
         random_state=42,
         verbose=True,
+        callback=[checkpoint_saver],
     )
 
     optimized = dict(fixed)
@@ -649,7 +714,7 @@ def optimize(active_params: list[str]) -> tuple[dict[str, float], OptimizeResult
     return optimized, result
 ```
 
-**Total budget: 300 calls = 100 (sweep) + 200 (optimize). At ~36s per run, total ~3 hours.**
+**Total budget: ~560-760 calls.** Breakdown: 100 (sweep) + 200 (optimize) + ~20 (confidence extraction: 2 per active coefficient) + ~60-240 (post-opt validation: 5 perturbations x 12 fixed coefficients, plus possible re-run) + 1 (structural gap detection) + ~20 (normal-mode validation). **At ~36s per run (fast mode), total ~5.6-7.6 hours.** Use checkpointing (Section 4.2 Stage B) to allow resumption across sessions.
 
 ### 4.3 Post-Optimization Fixed-Coefficient Validation
 
@@ -659,7 +724,7 @@ Fixing non-sensitive coefficients at defaults during Stage B can block interacti
 def validate_fixed_coefficients(
     optimized: dict[str, float],
     active_params: list[str],
-    n_perturbations: int = 20,
+    n_perturbations: int = 5,
 ) -> list[str]:
     """Unfreeze all 22 params at current values, perturb each fixed
     coefficient, flag any that show sensitivity at the optimum.
@@ -716,6 +781,7 @@ def check_correlations(samples: list[dict], objectives: list[float],
     the coefficient's deviation from default times its marginal effect).
     """
     from itertools import combinations
+    from scipy.stats import pearsonr
 
     # Compute effect vectors: delta_objective when only this coeff varies
     defaults = Coefficients()
@@ -802,21 +868,36 @@ class WorldState:
                 logger.debug(f"Cleaned up esper world: {self._world_name}")
             except AttributeError:
                 # esper version does not expose delete_world().
-                # Workaround: clear the internal entity/component dicts to
-                # release references and allow GC to reclaim memory.
-                if hasattr(self, '_world') and self._world is not None:
-                    if hasattr(self._world, '_entities'):
-                        self._world._entities.clear()
-                    if hasattr(self._world, '_components'):
-                        self._world._components.clear()
-                    self._world = None
+                # Workaround: switch to this world context via the module-level
+                # API and clear its internal dicts. WorldState does not hold a
+                # _world reference -- esper uses named world contexts accessed
+                # through module-level functions.
+                try:
+                    esper.switch_world(self._world_name)
+                    if hasattr(esper, '_entities'):
+                        esper._entities.clear()
+                    if hasattr(esper, '_components'):
+                        esper._components.clear()
                     logger.debug(
                         "esper.delete_world not available; cleared internal "
-                        "dicts as workaround"
+                        "dicts via module-level API as workaround"
+                    )
+                except Exception:
+                    logger.debug(
+                        "esper cleanup fallback failed; relying on GC"
                     )
 ```
 
 ### 4.7 The `run_to` Method
+
+Add to `World.__init__`:
+
+```python
+# In World.__init__:
+self._run_to_called = False
+self._run_completed = False
+self._heartbeats_scheduled = False
+```
 
 Add to `World`:
 
@@ -833,6 +914,7 @@ def run_to(self, tick: float) -> None:
         "run_to() called after run() completed. These methods are mutually "
         "exclusive. Create a new World instance if you need to restart."
     )
+    self._run_to_called = True
     if not self._heartbeats_scheduled:
         self._schedule_heartbeats()
         self._heartbeats_scheduled = True
@@ -945,15 +1027,15 @@ def compute_g20_penalty(world: World, targets: dict) -> float:
 
 ### 4.9 Taylor Rule Smoothing
 
-The Taylor rule implementation must use the `(1 - rho)` complement to correctly blend the current rate with the target. Without it, the smoothed rate drifts unboundedly:
+The existing finance.py Taylor rule implementation already uses the correct `(1 - rho)` convex combination form. The only change needed is to wire the hardcoded smoothing constant to the `taylor_smoothing` coefficient:
 
 ```python
-# finance.py -- Taylor rule with proper smoothing
-# WRONG (rate accumulates toward infinity):
-#   rate = rho * rate + target
+# finance.py -- Taylor rule: wire the existing constant to coefficients
+# Existing code already uses the correct form:
+#   new_rate = rho * current_rate + (1 - rho) * taylor_target
 #
-# CORRECT (convex combination, rate stays bounded):
-rho = world.coefficients.taylor_smoothing
+# Change: replace hardcoded rho with coefficient lookup:
+rho = world.coefficients.taylor_smoothing  # was: rho = 0.95
 new_rate = rho * current_rate + (1 - rho) * taylor_target
 ```
 
@@ -1466,7 +1548,9 @@ python scripts/generate_world_data.py --year 2020 --output data/snapshots/world_
 
 The `calibrate` CLI performs the handler validation check (Section 2.7) before entering the optimization loop. If any event types lack handlers, it prints the list and exits with code 1.
 
-## 9. Dashboard Integration
+## 9. Dashboard Integration (Deferred)
+
+> **Status: Deferred -- separate design spec needed.** The dashboard features listed below are aspirational and not included in the implementation time estimates (Section 11). They will be specified and estimated in a dedicated dashboard design spec after the core calibration pipeline is functional.
 
 - New "Calibration" section:
   - Coefficient sensitivity heatmap (green = tight bounds, red = loose, gray = fixed at default)
@@ -1698,11 +1782,21 @@ def test_full_replay_smoke():
 | 9 | Bayesian optimizer + calibration loop (two-stage) | Steps 2, 8 | 4 hours |
 | 10 | Structural gap detection (quarterly snapshots) | Step 9 | 2 hours |
 | 11 | Tests (synthetic calibration, loader, propagation, smoke) | Steps 2, 3, 9 | 3 hours |
-| 12 | Dashboard calibration tab | Step 9 | 3 hours |
+| 12 | Dashboard calibration tab | Step 9 | **Deferred** (separate design spec) |
 
 Steps 1, 3, 5, 7 can run in parallel. Steps 2, 4, 6 can run in parallel after their dependencies.
 
 **Step 6a** creates a minimal 10-event test timeline covering 2020-2021 (e.g., COVID pandemic, oil crash, a few sanctions). This is enough to run the full pipeline end-to-end within 1 hour, unblocking Steps 8 and 9 for testing without waiting for the full 50-100 event curated timeline in Step 6. Step 8 depends on 6a instead of 6.
+
+### 11.1 Pre-Requisite Changes (Part of Step 1)
+
+The following changes to existing classes are required before the calibration pipeline can function:
+
+- **Add `all_names() -> set[str]` method to `EntityRegistry`**: The current `EntityRegistry` exposes `id_of()` and `name_of()` but has no method to list all registered names. Add: `def all_names(self) -> set[str]: return set(self._name_to_id.keys())`. Until this is added, spec code uses `set(registry._name_to_id.keys())` as a workaround.
+
+- **Extend `Scenario` dataclass with replay fields**: Add the following optional fields with `None` defaults for backward compatibility: `type: str | None = None`, `start_snapshot: str | None = None`, `event_database: str | None = None`, `end_date: str | None = None`, `mid_targets: list[dict] | None = None`, `end_target: dict | None = None`. These fields are only populated for replay scenarios (Section 2.2) and are ignored by existing forward-projection scenarios.
+
+- **Keep `event_types` in sync with `_EVENT_HANDLERS`**: During incremental migration to the dispatch-table pattern, always update both `event_types` (legacy) and `_EVENT_HANDLERS` (new) when adding or modifying event handlers. The `_get_all_handler_types()` method checks both attributes.
 
 ## 12. Dependencies
 
@@ -1715,7 +1809,7 @@ No DuckDB dependency for calibration. Run history is stored as JSONL (one JSON o
 
 ## 13. Constraints
 
-- Runs on laptop. 300 iterations x ~36s (fast mode) = ~3 hours for calibration.
+- Runs on laptop. ~560-760 total calls x ~36s (fast mode) = ~5.6-7.6 hours for full calibration pipeline (sweep + optimize + validation + gap detection). Use checkpointing to allow resumption across sessions.
 - No paid API calls. All data from World Bank API (free) + curated events.
 - Calibration results persist to disk. Run once, use forever (until model changes).
 - G20 hard constraint: any G20 nation >30% GDP drift adds +10.0 penalty to objective function, ensuring large economies are well-calibrated even when GDP-weighting alone might suppress their signal.
