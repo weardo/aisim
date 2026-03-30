@@ -268,6 +268,33 @@ def test_rules_engine_zero_behavior_change():
     assert usa_gdp > 0
 
 
+def test_single_rule_enabled_fires():
+    """Enabling one rule produces StateChanges with rule: trigger."""
+    db_path = "data/simulation.duckdb"
+    if not os.path.exists(db_path):
+        return
+    import duckdb
+    con = duckdb.connect(db_path)
+    con.execute("UPDATE rules SET enabled = TRUE WHERE name = 'unrest_natural_decay'")
+    con.close()
+    try:
+        from aisim.world import World
+        world = World.from_scenario("scenarios/baseline.yaml")
+        world.quiet = True
+        world.scenario.duration_ticks = 30
+        world.run()
+        recent = world.provenance.query_recent(n=500)
+        rule_changes = [c for c in recent if c.trigger and "rule:" in c.trigger]
+        assert len(rule_changes) > 0, "Expected rule-triggered state changes"
+    finally:
+        # Close the world's rule engine read-only connection before re-opening write
+        if 'world' in dir() and world.rule_engine is not None:
+            world.rule_engine.close()
+        con = duckdb.connect(db_path)
+        con.execute("UPDATE rules SET enabled = FALSE WHERE name = 'unrest_natural_decay'")
+        con.close()
+
+
 def test_engine_aggregate_clamp():
     """Rules that push GDP beyond 1% per tick get clamped."""
     path = tempfile.mktemp(suffix=".duckdb")

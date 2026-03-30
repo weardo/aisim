@@ -58,6 +58,7 @@ class TickProcessor:
         self._last_solved: dict[int, float] = {}
         self._last_domain_solve: dict[str, float] = {}
         self.rule_engine = None  # set by World after creation
+        self._last_rules_tick: float = -1.0  # prevents duplicate rule runs per time step
 
     def process_tick(self, event: SimEvent, current_time: float) -> list[StateChange]:
         all_changes: list[StateChange] = []
@@ -91,6 +92,7 @@ class TickProcessor:
 
         # Phase 2b: Rule engine continuous rules
         if self.rule_engine:
+            self._last_rules_tick = current_time
             rule_changes = self.rule_engine.process_continuous_rules(
                 self.world, dt=self._get_dt(current_time, affected_entities),
                 current_time=current_time)
@@ -119,6 +121,14 @@ class TickProcessor:
         changes = domain.update_continuous(self.world, dt=dt, graph=self.graph)
         for c in changes:
             c.tick = current_time
+
+        # Phase 2b: Rule engine continuous rules (once per time step, not per domain)
+        if self.rule_engine and current_time != self._last_rules_tick:
+            self._last_rules_tick = current_time
+            rule_changes = self.rule_engine.process_continuous_rules(
+                self.world, dt=dt, current_time=current_time)
+            changes.extend(rule_changes)
+
         changes.extend(self._enforce_all_bounds(current_time))
 
         new_events = domain.check_thresholds(self.world, current_time)
