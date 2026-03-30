@@ -1,0 +1,21 @@
+events:
+  - date: "2020-01-03"
+    type: "military_buildup"
+    source: "usa"
+    target: "iran_islamic_rep"
+    payload: { trigger: "soleimani_assassination" }
+  - date: "2020-08-04"
+    type: "natural_disaster"
+    source: "lebanon"
+    target: null
+    payload: { trigger: "beirut_explosion" }
+  - date: "2020-09-27"
+    type: "war_declared"
+    source: "azerbaijan"
+    target: "armenia"
+    payload: { theater: "nagorno_karabakh" }
+  - date: "2020-11-10"
+    type: "ceasefire"
+    source: "azerbaijan"
+    target: "armenia"
+    payload: { broker: "russia" }

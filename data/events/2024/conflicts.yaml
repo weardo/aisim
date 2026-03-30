@@ -1,0 +1,21 @@
+events:
+  - date: "2024-01-11"
+    type: "military_buildup"
+    source: "usa"
+    target: null
+    payload: { trigger: "red_sea_strikes_houthis" }
+  - date: "2024-01-11"
+    type: "military_buildup"
+    source: "uk"
+    target: null
+    payload: { trigger: "red_sea_strikes_houthis" }
+  - date: "2024-04-01"
+    type: "sanction_imposed"
+    source: "usa"
+    target: "russia"
+    payload: { severity: "moderate", sectors: ["metals", "diamonds"] }
+  - date: "2024-06-01"
+    type: "sanction_imposed"
+    source: "usa"
+    target: "russia"
+    payload: { severity: "moderate", sectors: ["LNG"] }

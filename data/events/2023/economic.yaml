@@ -1,0 +1,21 @@
+events:
+  - date: "2023-01-01"
+    type: "rate_hike"
+    source: "usa"
+    target: null
+    payload: { amount: 0.0025 }
+  - date: "2023-06-14"
+    type: "rate_hike"
+    source: "usa"
+    target: null
+    payload: { amount: 0.0025, reason: "peak_rate" }
+  - date: "2023-03-01"
+    type: "rate_hike"
+    source: "uk"
+    target: null
+    payload: { amount: 0.0025 }
+  - date: "2023-09-14"
+    type: "rate_hike"
+    source: "germany"
+    target: null
+    payload: { amount: 0.0025, note: "ECB rate" }
