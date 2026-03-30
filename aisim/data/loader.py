@@ -16,6 +16,7 @@ from aisim.components.finance import Finance
 from aisim.components.military import Military
 from aisim.components.relationships import Alliance, TradeRelationship
 from aisim.components.technology import Technology
+from aisim.components.history import HistoricalContext
 from aisim.engine.ecs import EntityRegistry, WorldState
 
 
@@ -201,6 +202,36 @@ def load_finance(path: str, registry: EntityRegistry, world: WorldState) -> None
                 exchange_rate_index=float(row["exchange_rate_index"]),
                 stock_market_index=float(row["stock_market_index"]),
                 foreign_reserves=float(row["foreign_reserves"]),
+            ))
+
+
+def load_history(path: str, registry: EntityRegistry, world: WorldState) -> None:
+    with open(path) as f:
+        for row in csv.DictReader(f):
+            try:
+                eid = registry.id_of(row["name"])
+            except KeyError:
+                continue
+
+            grievances = {}
+            if row.get("grievances"):
+                for pair in row["grievances"].split(";"):
+                    parts = pair.split(":")
+                    if len(parts) == 2:
+                        grievances[parts[0]] = float(parts[1])
+
+            cultural_ties = {}
+            if row.get("cultural_ties"):
+                for pair in row["cultural_ties"].split(";"):
+                    parts = pair.split(":")
+                    if len(parts) == 2:
+                        cultural_ties[parts[0]] = float(parts[1])
+
+            world.add_component(eid, HistoricalContext(
+                grievances=grievances,
+                cultural_ties=cultural_ties,
+                colonial_legacy=float(row.get("colonial_legacy", 0)),
+                civilizational_bloc=row.get("civilizational_bloc", ""),
             ))
 
 

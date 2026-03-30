@@ -4,6 +4,7 @@ from aisim.components.diplomacy import Diplomacy
 from aisim.components.behavior import BehaviorProfile
 from aisim.components.economy import Economy
 from aisim.components.military import Military
+from aisim.components.history import HistoricalContext
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent, StateChange
 from aisim.engine.graph import DependencyGraph
@@ -142,6 +143,17 @@ class GeopoliticsDomain:
                         old_value=old_tension, new_value=new_tension,
                         domain=self.name, trigger="continuous:tension_decay",
                     ))
+
+            # Historical grievances increase baseline tension
+            hist = world.get_component(eid, HistoricalContext)
+            if hist:
+                total_grievance = sum(hist.grievances.values())
+                if total_grievance > 0:
+                    # Grievances contribute a small constant tension pressure
+                    for other_id in list(diplo.diplomatic_tension.keys()):
+                        min_tension = total_grievance * 0.05  # grievance prevents full decay
+                        if diplo.diplomatic_tension[other_id] < min_tension:
+                            diplo.diplomatic_tension[other_id] = min_tension
 
             # Military strength provides deterrence (faster tension decay)
             mil = world.get_component(eid, Military)

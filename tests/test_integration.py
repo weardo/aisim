@@ -191,3 +191,13 @@ def test_eleven_domain_simulation():
         eid = world.registry.id_of(name)
         econ = world.state.get_component(eid, Economy)
         assert econ.gdp > 0
+
+
+def test_history_loaded():
+    from aisim.components.history import HistoricalContext
+    world = World.from_scenario("scenarios/baseline.yaml")
+    india_id = world.registry.id_of("india")
+    hist = world.state.get_component(india_id, HistoricalContext)
+    assert hist is not None
+    assert hist.grievances.get("pakistan", 0) > 0.5
+    assert hist.civilizational_bloc == "hindu"

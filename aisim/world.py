@@ -15,7 +15,7 @@ from aisim.data.loader import (
     load_nations, load_trade, load_alliances, load_profiles,
     load_military, load_demographics, load_technology,
     load_energy, load_climate, load_social, load_media, load_regulatory, load_finance,
-    load_corporations,
+    load_corporations, load_history,
 )
 from aisim.components.corporation import Corporation
 from aisim.domains.economics import EconomicsDomain
@@ -140,6 +140,10 @@ class World:
         corps_path = os.path.join(base, "corporations.csv")
         if os.path.exists(corps_path):
             load_corporations(corps_path, self.registry, self.state)
+
+        history_path = os.path.join(base, "history.csv")
+        if os.path.exists(history_path):
+            load_history(history_path, self.registry, self.state)
 
         energy_path = os.path.join(base, "energy.csv")
         if os.path.exists(energy_path):
