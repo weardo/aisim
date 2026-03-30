@@ -304,10 +304,10 @@ class SocialDomain:
                         domain=self.name, trigger="continuous:war_unrest",
                     ))
 
-            # Stability erodes with unrest
+            # Stability erodes with unrest (only when unrest is high); floor at 0.05
             old = social.stability_index
             social.stability_index = max(
-                social.stability_index - social.unrest_level * 0.001 * dt, 0.0
+                social.stability_index - max(social.unrest_level - 0.1, 0.0) * 0.001 * dt, 0.05
             )
             if social.stability_index != old:
                 changes.append(StateChange(
@@ -329,15 +329,26 @@ class SocialDomain:
                         domain=self.name, trigger="continuous:inflation_erodes_trust",
                     ))
 
-            # Natural decay: unrest slowly decays toward calm
+            # Natural unrest decay toward equilibrium
             old = social.unrest_level
-            social.unrest_level = max(social.unrest_level - 0.0002 * dt, 0.0)
+            social.unrest_level = max(social.unrest_level - 0.005 * dt / 14.0, 0.0)
             if social.unrest_level != old:
                 changes.append(StateChange(
                     tick=0.0, entity_id=eid, component="Social",
                     field="unrest_level", old_value=old, new_value=social.unrest_level,
                     domain=self.name, trigger="continuous:unrest_natural_decay",
                 ))
+
+            # Stability recovery when unrest is low
+            if social.unrest_level < 0.2 and social.stability_index < 0.8:
+                old = social.stability_index
+                social.stability_index = min(social.stability_index + 0.001 * dt / 14.0, 0.8)
+                if social.stability_index != old:
+                    changes.append(StateChange(
+                        tick=0.0, entity_id=eid, component="Social",
+                        field="stability_index", old_value=old, new_value=social.stability_index,
+                        domain=self.name, trigger="continuous:stability_recovery",
+                    ))
 
             # Media disinformation → trust erosion
             media = world.get_component(eid, Media)
