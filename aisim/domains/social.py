@@ -172,7 +172,7 @@ class SocialDomain:
             if econ is not None and econ.unemployment > 0.05:
                 old = social.unrest_level
                 social.unrest_level = min(
-                    social.unrest_level + (econ.unemployment - 0.05) * 0.15 * dt / 365.0, 1.0
+                    social.unrest_level + (econ.unemployment - 0.05) * world.coefficients.unemployment_unrest * dt / 365.0, 1.0
                 )
                 if social.unrest_level != old:
                     changes.append(StateChange(
@@ -185,7 +185,7 @@ class SocialDomain:
             if econ is not None and econ.inflation > 0.10:
                 old = social.unrest_level
                 social.unrest_level = min(
-                    social.unrest_level + (econ.inflation - 0.10) * 0.10 * dt / 365.0, 1.0
+                    social.unrest_level + (econ.inflation - 0.10) * world.coefficients.inflation_unrest * dt / 365.0, 1.0
                 )
                 if social.unrest_level != old:
                     changes.append(StateChange(
@@ -258,7 +258,7 @@ class SocialDomain:
             if media is not None:
                 old = social.public_trust
                 social.public_trust = max(
-                    social.public_trust - media.disinformation_level * 0.001 * dt, 0.0
+                    social.public_trust - media.disinformation_level * world.coefficients.disinformation_trust * dt, 0.0
                 )
                 if social.public_trust != old:
                     changes.append(StateChange(
@@ -273,7 +273,7 @@ class SocialDomain:
                 old = social.public_trust
                 social.public_trust = min(
                     max(
-                        social.public_trust + (finance.stock_market_index - 1.0) * 0.05 * dt / 365.0,
+                        social.public_trust + (finance.stock_market_index - 1.0) * world.coefficients.stock_market_trust * dt / 365.0,
                         0.0,
                     ),
                     1.0,

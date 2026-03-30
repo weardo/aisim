@@ -138,7 +138,7 @@ class MilitaryDomain:
             tech = world.get_component(eid, Technology)
             if tech is not None:
                 old = mil.strength
-                mil.strength = min(mil.strength + 0.0001 * tech.innovation_index * dt, 1.0)
+                mil.strength = min(mil.strength + world.coefficients.tech_military_boost * tech.innovation_index * dt, 1.0)
                 if mil.strength != old:
                     changes.append(StateChange(
                         tick=0.0, entity_id=eid, component="Military",

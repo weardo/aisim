@@ -100,7 +100,7 @@ class ClimateDomain:
                 old_emissions = climate.co2_emissions
                 # Higher renewable share = lower emission growth
                 climate.co2_emissions = max(
-                    climate.co2_emissions * (1 - 0.003 * energy.renewable_share * dt / 90.0),
+                    climate.co2_emissions * (1 - world.coefficients.renewable_emission_reduction * energy.renewable_share * dt / 90.0),
                     0.0,
                 )
                 if climate.co2_emissions != old_emissions:

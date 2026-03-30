@@ -129,7 +129,7 @@ class GeopoliticsDomain:
                 # Strong nations' tensions decay faster
                 for other_id in list(diplo.diplomatic_tension.keys()):
                     old_tension = diplo.diplomatic_tension[other_id]
-                    bonus_decay = mil.strength * 0.005 * dt
+                    bonus_decay = mil.strength * world.coefficients.deterrence_decay_bonus * dt
                     diplo.diplomatic_tension[other_id] = max(
                         diplo.diplomatic_tension[other_id] - bonus_decay, 0.0
                     )

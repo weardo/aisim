@@ -104,7 +104,8 @@ class FinanceDomain:
                 target = max(0.0, econ.inflation + 0.5 * (econ.inflation - 0.02) + 0.01)
                 # Smooth adjustment (rho=0.95 per tick)
                 old_ir = fin.interest_rate
-                fin.interest_rate = 0.95 * fin.interest_rate + 0.05 * target
+                rho = world.coefficients.taylor_smoothing
+                fin.interest_rate = rho * fin.interest_rate + (1 - rho) * target
                 fin.interest_rate = max(-0.01, min(0.50, fin.interest_rate))
                 if fin.interest_rate != old_ir:
                     changes.append(StateChange(
@@ -117,7 +118,7 @@ class FinanceDomain:
                 if econ.trade_balance < 0 and econ.gdp > 0:
                     deficit_ratio = econ.trade_balance / econ.gdp  # negative
                     old_er = fin.exchange_rate_index
-                    fin.exchange_rate_index += 0.00005 * deficit_ratio * dt
+                    fin.exchange_rate_index += world.coefficients.exchange_rate_pressure * deficit_ratio * dt
                     fin.exchange_rate_index = max(0.01, min(100.0, fin.exchange_rate_index))
                     if fin.exchange_rate_index != old_er:
                         changes.append(StateChange(
