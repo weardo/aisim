@@ -157,3 +157,15 @@ def test_validate_null_target():
     resolved, unresolved = validate_event_names(events, {"china"})
     assert len(resolved) == 1
     assert len(unresolved) == 0
+
+
+def test_load_real_event_database():
+    """Load the actual curated event timeline."""
+    events = load_event_timeline("data/events", start_date="2020-01-01")
+    assert len(events) >= 10  # at least our curated events
+    # Check date conversion worked
+    war_events = [e for e in events if e.get("type") == "war_declared"]
+    assert len(war_events) >= 1
+    # Events should be sorted by tick
+    ticks = [e["tick"] for e in events]
+    assert ticks == sorted(ticks)
