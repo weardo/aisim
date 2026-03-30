@@ -214,9 +214,14 @@ def save_coefficients(coefficients: Coefficients, path: str) -> None:
 
 def load_coefficients(path: str) -> Coefficients:
     """Load coefficients from a YAML file. Missing fields use defaults."""
+    import warnings
     with open(path) as f:
         data = yaml.safe_load(f) or {}
-    return Coefficients(**{k: v for k, v in data.items() if k in {f.name for f in fields(Coefficients)}})
+    valid_fields = {f.name for f in fields(Coefficients)}
+    unknown = set(data.keys()) - valid_fields
+    if unknown:
+        warnings.warn(f"Unknown coefficient names in {path}: {unknown}. Check for typos.")
+    return Coefficients(**{k: v for k, v in data.items() if k in valid_fields})
 ```
 
 `tests/calibration/__init__.py`: empty file.
@@ -293,7 +298,8 @@ class World:
     def __init__(self, scenario, output_path=None, parquet_dir=None, coefficients=None):
         ...
         self.state = WorldState()
-        self.state.coefficients = coefficients or Coefficients()
+        if coefficients is not None:
+            self.state.coefficients = coefficients
         ...
 
     @classmethod
@@ -469,19 +475,28 @@ fin.exchange_rate_index += world.coefficients.exchange_rate_pressure * deficit_r
 
 - [ ] **Step 3: Replace in social.py (4 coefficients)**
 
-Read file first. In `update_continuous`, find the cross-domain reads and replace:
+Read file first. In `update_continuous`, find the cross-domain reads and replace.
+
+**CRITICAL: social.py has many occurrences of 0.05, 0.15, 0.10, 0.001 across handle_event and update_continuous. Only replace the SPECIFIC cross-domain coefficients in update_continuous. Match the FULL expression, not the bare constant. The handle_event magnitudes (protest +0.1 unrest, crackdown -0.15 unrest, etc.) are discrete event-response values, NOT cross-domain coupling coefficients — leave them hardcoded.**
+
 ```python
-# unemployment_unrest: 0.15 → world.coefficients.unemployment_unrest
-social.unrest_level += (econ.unemployment - 0.05) * world.coefficients.unemployment_unrest * dt / 365.0
+# unemployment_unrest: match FULL expression "(econ.unemployment - 0.05) * 0.15 * dt / 365.0"
+# Replace the 0.15 multiplier ONLY (not the 0.05 threshold)
+old: (econ.unemployment - 0.05) * 0.15 * dt / 365.0
+new: (econ.unemployment - 0.05) * world.coefficients.unemployment_unrest * dt / 365.0
 
-# inflation_unrest: 0.10 → world.coefficients.inflation_unrest
-social.unrest_level += (econ.inflation - 0.10) * world.coefficients.inflation_unrest * dt / 365.0
+# inflation_unrest: match FULL expression "(econ.inflation - 0.10) * 0.10 * dt / 365.0"
+# Replace the second 0.10 (multiplier), NOT the first (threshold)
+old: (econ.inflation - 0.10) * 0.10 * dt / 365.0
+new: (econ.inflation - 0.10) * world.coefficients.inflation_unrest * dt / 365.0
 
-# disinformation_trust: 0.001 → world.coefficients.disinformation_trust
-social.public_trust -= media.disinformation_level * world.coefficients.disinformation_trust * dt
+# disinformation_trust: match "media.disinformation_level * 0.001 * dt"
+old: media.disinformation_level * 0.001 * dt
+new: media.disinformation_level * world.coefficients.disinformation_trust * dt
 
-# stock_market_trust: 0.05 → world.coefficients.stock_market_trust
-social.public_trust += (finance.stock_market_index - 1.0) * world.coefficients.stock_market_trust * dt / 365.0
+# stock_market_trust: match "(finance.stock_market_index - 1.0) * 0.05 * dt / 365.0"
+old: (finance.stock_market_index - 1.0) * 0.05 * dt / 365.0
+new: (finance.stock_market_index - 1.0) * world.coefficients.stock_market_trust * dt / 365.0
 ```
 
 - [ ] **Step 4: Replace in military.py (1 coefficient)**
@@ -505,11 +520,67 @@ bonus_decay = mil.strength * world.coefficients.deterrence_decay_bonus * dt
 climate.co2_emissions *= (1 - world.coefficients.renewable_emission_reduction * energy.renewable_share * dt / 90.0)
 ```
 
-- [ ] **Step 7: Run all tests**
+- [ ] **Step 7: Write comprehensive wiring tests**
+
+Append to `tests/test_cross_domain.py`:
+```python
+def test_all_22_coefficients_are_accessible():
+    """Verify every coefficient field exists and has the expected default."""
+    from aisim.calibration.coefficients import Coefficients
+    c = Coefficients()
+    expected_defaults = {
+        "military_gdp_drag": 0.002, "war_gdp_drag": 0.01,
+        "energy_inflation_pass": 0.003, "unrest_gdp_drag": 0.02,
+        "instability_gdp_drag": 0.03, "tech_gdp_boost": 0.15,
+        "digital_infra_boost": 0.001, "interest_rate_gdp_drag": 0.004,
+        "climate_gdp_drag": 0.005, "corruption_gdp_drag": 0.005,
+        "business_freedom_boost": 0.005, "population_gdp_boost": 0.5,
+        "aging_gdp_drag": 0.001, "taylor_smoothing": 0.95,
+        "exchange_rate_pressure": 0.00005, "unemployment_unrest": 0.15,
+        "inflation_unrest": 0.10, "disinformation_trust": 0.001,
+        "stock_market_trust": 0.05, "renewable_emission_reduction": 0.003,
+        "tech_military_boost": 0.0001, "deterrence_decay_bonus": 0.005,
+    }
+    for name, expected in expected_defaults.items():
+        actual = getattr(c, name)
+        assert actual == expected, f"{name}: expected {expected}, got {actual}"
+    assert len(expected_defaults) == 22
+
+
+def test_each_coefficient_affects_simulation():
+    """Spot check: changing each coefficient produces different output."""
+    from aisim.calibration.coefficients import Coefficients
+    from aisim.api import run
+
+    # Run with defaults
+    r_default = run("scenarios/baseline.yaml", ticks=30)
+    usa_default = r_default.entity("usa").field("economy.gdp")
+
+    # Run with ALL coefficients at 10x — should produce noticeably different GDP
+    extreme = Coefficients(
+        military_gdp_drag=0.02, war_gdp_drag=0.1,
+        energy_inflation_pass=0.03, unrest_gdp_drag=0.2,
+        instability_gdp_drag=0.3, tech_gdp_boost=1.5,
+        digital_infra_boost=0.01, interest_rate_gdp_drag=0.04,
+        climate_gdp_drag=0.05, corruption_gdp_drag=0.05,
+        business_freedom_boost=0.05, population_gdp_boost=5.0,
+        aging_gdp_drag=0.01, taylor_smoothing=0.5,
+        exchange_rate_pressure=0.0005, unemployment_unrest=1.5,
+        inflation_unrest=1.0, disinformation_trust=0.01,
+        stock_market_trust=0.5, renewable_emission_reduction=0.03,
+        tech_military_boost=0.001, deterrence_decay_bonus=0.05,
+    )
+    r_extreme = run("scenarios/baseline.yaml", ticks=30, coefficients=extreme)
+    usa_extreme = r_extreme.entity("usa").field("economy.gdp")
+
+    assert usa_extreme != usa_default, "Extreme coefficients should produce different GDP"
+```
+
+- [ ] **Step 8: Run all tests**
 
 Run: `.venv/bin/pytest -v` — all tests pass (defaults unchanged = same behavior)
 
-- [ ] **Step 8: Commit**
+- [ ] **Step 9: Commit**
 
 ```bash
 git add aisim/domains/finance.py aisim/domains/social.py aisim/domains/military.py aisim/domains/geopolitics.py aisim/domains/climate.py tests/test_cross_domain.py
