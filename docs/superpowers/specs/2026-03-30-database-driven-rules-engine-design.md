@@ -1,6 +1,6 @@
 # Database-Driven Rules Engine (Partial Migration)
 
-**Design Spec v2.0 — 2026-03-30**
+**Design Spec v3.0 — 2026-03-30**
 
 ## 1. Overview
 
@@ -13,7 +13,10 @@ Replace a majority of hardcoded Python domain logic with a generic rules engine 
 - **Taylor Rule and multi-source computations.** Too complex for parameterized templates (requires multiple source fields from different components with non-linear combinations).
 - **Dict-typed fields.** Geopolitics dict iteration (e.g., `diplomatic_tension[target]`) requires Python loop constructs the engine does not model.
 - **Sanction-conditional logic.** Conditional effects gated on active sanctions require relationship graph queries beyond the engine's scope.
+- **Sanction trade_balance side-effects.** Computing trade_balance impact from sanctions requires calculating lost_volume from the trade relationship, which is a cross-entity computation. This stays in Python.
 - **Cross-entity targeting via relationship graphs.** The engine supports simple scope selectors (see Section 2.1) but relationship-based traversal (e.g., "all trade partners of source") stays in Python.
+
+**Execution ordering:** The rules engine runs AFTER Python domains within the same tick. Fields written by rules are visible to Python on the NEXT tick. Migration should proceed from downstream domains first (social, finance) before upstream (economics) to minimize ordering-dependent discrepancies during the transition period.
 
 **Migration strategy:** Gradual. Rules run alongside existing Python domains. Each rule is enabled one at a time, verified against Python output, then the Python code is disabled. No big-bang rewrite.
 
@@ -33,10 +36,12 @@ CREATE TABLE rules (
     source_component TEXT NOT NULL,      -- 'Military', 'Economy', 'Social', etc.
     source_field TEXT NOT NULL,          -- 'spending_gdp_ratio', 'unrest_level', etc.
     source_field_2 TEXT,                 -- nullable second source field (for compound_boost)
+    source_component_2 TEXT,             -- nullable component for source_field_2 (defaults to source_component if NULL)
     target_component TEXT NOT NULL,
     target_field TEXT NOT NULL,
     effect_type TEXT NOT NULL,           -- template name (see Section 3)
-    threshold REAL DEFAULT 0,           -- source_field must exceed this to activate
+    threshold REAL DEFAULT 0,           -- source_field must meet operator condition to activate
+    operator TEXT DEFAULT '>',          -- comparison operator for threshold: '>', '<', '>=', '<='
     coefficient_name TEXT REFERENCES coefficients(name),
     magnitude REAL DEFAULT 0,           -- fixed multiplier for templates that need it
     period REAL DEFAULT 365,            -- time scaling denominator (365=annual, 90=seasonal)
@@ -91,6 +96,7 @@ CREATE TABLE threshold_rules (
     operator TEXT NOT NULL,              -- '>', '<', '>=', '<='
     threshold REAL NOT NULL,
     source_field_2 TEXT,                 -- nullable second condition field
+    source_component_2 TEXT,             -- nullable component for source_field_2 (defaults to source_component if NULL)
     operator_2 TEXT,                     -- '>', '<', '>=', '<='
     threshold_2 REAL,                    -- threshold for second condition
     condition_logic TEXT DEFAULT 'AND',  -- 'AND' or 'OR' for combining conditions
@@ -101,7 +107,9 @@ CREATE TABLE threshold_rules (
 );
 ```
 
-**Multi-field conditions:** When `source_field_2` is non-NULL, both conditions are evaluated and combined with `condition_logic`. Example: emit `economic_crisis` when unemployment > 0.25 OR gdp_growth < -0.05.
+**Multi-field conditions:** When `source_field_2` is non-NULL, both conditions are evaluated and combined with `condition_logic`. When `source_component_2` is non-NULL, the second field is read from that component instead of `source_component`. Example: emit `economic_crisis` when unemployment > 0.25 OR gdp_growth < -0.05.
+
+**Limitation:** The schema supports at most 2-component conditions. Thresholds requiring 3+ components (e.g., military buildup detection checking spending ratio, readiness, AND troop levels) stay in Python.
 
 ### 2.4 Coefficients Table
 
@@ -146,7 +154,7 @@ CREATE TABLE events (
 
 ## 3. Effect Templates
 
-~14 parameterized templates covering the migratable simulation equations:
+~12 parameterized templates covering the migratable simulation equations (the former `conditional_decay` template has been decomposed into two-rule patterns using existing templates; see Section 3.13):
 
 ### 3.1 linear_drag
 ```
@@ -225,14 +233,28 @@ new = max(target_value, floor_value)
 ```
 Use: grievance-based tension floors.
 
-### 3.13 conditional_decay
+### 3.13 Erosion/Recovery Pattern (Two-Rule Decomposition)
+
+The `conditional_decay` template has been removed. Effects that previously used it (e.g., stability erosion when unrest is high, recovery when unrest is low) are expressed as **two separate rules**:
+
+**(a) Erosion rule** -- uses `linear_pressure` with `(source - threshold)` scaling:
 ```
-if source_value < threshold:
-    new = target_value + recovery_rate * dt / period  (recovery)
-elif source_value > threshold:
-    new = target_value - erosion_rate * dt / period  (erosion)
+Rule: source=Social.unrest_level, threshold=0.5, template=linear_pressure,
+      coefficient=erosion_rate, target=Social.stability
+Effect: stability -= (unrest_level - 0.5) * erosion_rate * dt / period
+Activation: only when unrest_level > threshold (inherent to linear_pressure)
 ```
-Use: stability recovery when unrest is low.
+
+**(b) Recovery rule** -- uses `decay` with a ceiling via `max_value`:
+```
+Rule: source=Social.unrest_level, threshold=0.5, operator='<',
+      template=decay, magnitude=recovery_rate, target=Social.stability,
+      max_value=1.0
+Effect: stability += recovery_rate * dt / period, capped at max_value
+Activation: only when unrest_level < threshold
+```
+
+This decomposition is clearer, avoids dual-mode complexity, and reuses existing templates.
 
 ### 3.14 Stock Market Conditionals
 
@@ -276,7 +298,7 @@ Aggregate clamp bounds are configured per field in a lookup table loaded at init
 ```python
 class RuleEngine:
     def __init__(self, db_path: str):
-        self.db = duckdb.connect(db_path, read_only=True)
+        self.db = duckdb.connect(db_path)  # read-write: dashboard writes go through this connection
         self._cooldowns: dict[tuple[int, str], float] = {}
 
         # Load all rules once at init (not per tick)
@@ -307,7 +329,23 @@ class RuleEngine:
             "shock_set": self._shock_set,
             "decay": self._decay,
             "floor_enforce": self._floor_enforce,
-            "conditional_decay": self._conditional_decay,
+        }
+
+        # Aggregate clamp config: max delta per entity+field per tick.
+        # Only applies to rules-engine deltas, not Python domain deltas
+        # (matching current behavior where scale guard only covers cross-domain effects).
+        # Fields not listed here use the default max delta of 10% of original value.
+        self.AGGREGATE_CLAMPS = {
+            "Economy.gdp": 0.01,
+            "Economy.unemployment": 0.05,
+            "Economy.inflation": 0.03,
+            "Social.unrest_level": 0.15,
+            "Social.stability": 0.10,
+            "Finance.stock_index": 0.10,
+            "Finance.interest_rate": 0.02,
+            "Military.readiness": 0.10,
+            "Climate.emissions": 0.05,
+            "Energy.renewable_share": 0.05,
         }
 
         # Component cache (populated per tick)
@@ -317,6 +355,27 @@ class RuleEngine:
         self._original_values: dict[tuple[int, str, str], float] = {}
 
         # Validate all rules at startup
+        self._validate_rules()
+
+    def reload_rules(self):
+        """Re-cache all rules from the database after dashboard changes.
+
+        Call this after the dashboard writes rule modifications so the
+        engine picks up changes without requiring a restart.
+        """
+        self._continuous_rules = self.db.execute(
+            "SELECT * FROM rules WHERE enabled ORDER BY execution_order, id"
+        ).fetchall()
+        self._event_rules_by_type.clear()
+        for r in self.db.execute("SELECT * FROM event_rules WHERE enabled").fetchall():
+            self._event_rules_by_type.setdefault(r.event_type, []).append(r)
+        self._threshold_rules = self.db.execute(
+            "SELECT * FROM threshold_rules WHERE enabled"
+        ).fetchall()
+        self._coefficients = {
+            row.name: row.value
+            for row in self.db.execute("SELECT name, value FROM coefficients").fetchall()
+        }
         self._validate_rules()
 ```
 
@@ -399,7 +458,8 @@ def process_continuous_rules(self, world, dt, current_time):
 
             source_b = None
             if rule.source_field_2:
-                source_b = self._get_field(world, eid, rule.source_component, rule.source_field_2)
+                comp_2 = rule.source_component_2 or rule.source_component
+                source_b = self._get_field(world, eid, comp_2, rule.source_field_2)
 
             new_val = template_fn(
                 source_value=source_val, target_value=target_val,
@@ -482,7 +542,8 @@ def check_thresholds(self, world, current_time):
 
             # Multi-field condition
             if rule.source_field_2 and condition_met is not None:
-                value_2 = self._get_field(world, eid, rule.source_component, rule.source_field_2)
+                comp_2 = rule.source_component_2 or rule.source_component
+                value_2 = self._get_field(world, eid, comp_2, rule.source_field_2)
                 if value_2 is not None:
                     cond_2 = self._evaluate_condition(value_2, rule.operator_2, rule.threshold_2)
                     if rule.condition_logic == 'OR':
@@ -557,7 +618,7 @@ def _batch_provenance(self, changes):
 
 ### 6.1 TickProcessor Changes
 
-The TickProcessor gains a `RuleEngine` reference. During each tick:
+The TickProcessor gains a `RuleEngine` reference. During each tick, **the rules engine runs AFTER Python domains** within each phase. Fields written by rules are visible to Python on the NEXT tick.
 
 ```
 Phase 1 (DISCRETE):
@@ -566,7 +627,7 @@ Phase 1 (DISCRETE):
 
 Phase 2 (CONTINUOUS):
     1. Python domain.update_continuous (for unmigrated rules)
-    2. RuleEngine.process_continuous_rules (for migrated rules)
+    2. RuleEngine.process_continuous_rules (for migrated rules)   ← runs AFTER Python
 
 Phase 3 (RESOLUTION):
     1. Bounds enforcement (unchanged)
@@ -589,7 +650,7 @@ else:
     # ... etc
 ```
 
-When all rules for a domain are enabled, skip that domain's `update_continuous` entirely. This replaces 42 individual if-block checks with 8 domain-level checks (one per domain: economics, military, social, finance, technology, climate, energy, demographics).
+When all rules for a domain are enabled, skip that domain's `update_continuous` entirely. This replaces 42 individual if-block checks with 11 domain-level checks (one per domain: economics, military, social, finance, technology, climate, energy, demographics, media, regulatory, geopolitics). Note: geopolitics is a partial migration -- scalar cross-domain effects migrate to rules, but dict-typed field iteration (e.g., `diplomatic_tension[target]`) stays in Python.
 
 ### 6.3 Coefficients Sync
 
@@ -606,6 +667,8 @@ class Coefficients:
 
 During migration, any coefficient change made via the dashboard writes to the database. The dataclass is a read cache, not a separate source of truth.
 
+**Bayesian optimizer sync:** After calibration, optimized coefficients must be synced to the database via `UPDATE coefficients SET value = ? WHERE name = ?`. The calibration CLI should do this automatically when a `simulation.duckdb` exists alongside the `coefficients.yaml` output.
+
 ### 6.4 Entity Registry Sync
 
 ```python
@@ -613,7 +676,8 @@ During migration, any coefficient change made via the dashboard writes to the da
 def sync_entities(world, db):
     for eid, name, etype in world.entity_registry.all_entities():
         db.execute(
-            "INSERT OR REPLACE INTO entities (id, name, entity_type) VALUES (?, ?, ?)",
+            "INSERT INTO entities (id, name, entity_type) VALUES (?, ?, ?) "
+            "ON CONFLICT (id) DO UPDATE SET name = excluded.name, entity_type = excluded.entity_type",
             [eid, name, etype]
         )
 ```
@@ -679,6 +743,11 @@ def populate_rules_db(db_path):
          None, None, None, None,
          "Pandemic GDP shock on source nation"),
 
+        ("pandemic_ripple", "Economy", "gdp",
+         "shock_multiply", None, -0.015, "all_except_source",
+         None, None, None, None,
+         "Pandemic 30% GDP ripple to all other nations"),
+
         # ... all ~38 event rules
     ]
 
@@ -694,8 +763,60 @@ def populate_rules_db(db_path):
          "economic_crisis", 30,
          "Very high unemployment triggers economic crisis"),
 
-        # ... all ~12 threshold rules
+        ("social_crisis_trigger", "Social", "stability",
+         "<", 0.2, None, None, None, None,
+         "social_crisis", 60,
+         "Very low stability triggers social crisis"),
+
+        ("famine_trigger", "Economy", "food_security",
+         "<", 0.3, None, None, None, None,
+         "famine", 90,
+         "Low food security triggers famine event"),
+
+        ("hyperinflation_trigger", "Economy", "inflation",
+         ">", 0.5, None, None, None, None,
+         "hyperinflation", 60,
+         "Extreme inflation triggers hyperinflation event"),
+
+        ("debt_crisis_trigger", "Finance", "debt_gdp_ratio",
+         ">", 1.5, None, None, None, None,
+         "debt_crisis", 90,
+         "Extreme debt-to-GDP triggers debt crisis"),
+
+        ("energy_crisis_trigger", "Energy", "supply_deficit",
+         ">", 0.3, None, None, None, None,
+         "energy_crisis", 60,
+         "Large energy supply deficit triggers energy crisis"),
+
+        ("climate_disaster_trigger", "Climate", "emissions",
+         ">", 0.9, None, None, None, None,
+         "climate_disaster", 180,
+         "Extreme emissions level triggers climate disaster"),
+
+        ("revolution_trigger", "Social", "unrest_level",
+         ">", 0.9, "Social", "stability", "<", 0.15, "AND",
+         "revolution", 365,
+         "Extreme unrest + very low stability triggers revolution"),
+
+        ("financial_panic_trigger", "Finance", "stock_index",
+         "<", 0.3, None, None, None, None,
+         "financial_panic", 60,
+         "Stock market crash triggers financial panic"),
+
+        ("refugee_crisis_trigger", "Social", "displacement",
+         ">", 0.2, None, None, None, None,
+         "refugee_crisis", 90,
+         "High displacement triggers refugee crisis"),
+
+        ("tech_boom_trigger", "Technology", "innovation_index",
+         ">", 0.85, None, None, None, None,
+         "tech_boom", 180,
+         "Very high innovation triggers tech boom event"),
     ]
+    # NOTE: Military buildup threshold (3-component check: spending_ratio + readiness +
+    # troop_levels) stays in Python -- exceeds the 2-field condition limit.
+    # NOTE: Crackdown conditional chain (crackdown -> escalation -> civil war) stays in
+    # Python -- requires sequential event gating and state tracking beyond threshold rules.
 
     # Coefficients (22 from current Coefficients dataclass)
     # Read from Coefficients() defaults + SEARCH_BOUNDS
@@ -703,7 +824,63 @@ def populate_rules_db(db_path):
     con.close()
 ```
 
-### 7.2 Seed Data File
+### 7.2 Continuous Effect-to-Template Mapping
+
+Complete mapping of the ~42 continuous effects to their templates. Cross-domain effects (25) are listed first, followed by internal/decay/floor effects.
+
+#### Cross-Domain Effects (25)
+
+| # | Rule Name | Source | Target | Template | Notes |
+|---|-----------|--------|--------|----------|-------|
+| 1 | military_spending_drags_gdp | Military.spending_gdp_ratio | Economy.gdp | linear_drag | Dunne-Tian; threshold=0.02 |
+| 2 | war_drags_gdp | Military.active_conflicts | Economy.gdp | linear_drag | RAND |
+| 3 | corruption_drags_gdp | Social.corruption | Economy.gdp | linear_drag | |
+| 4 | instability_drags_gdp | Social.unrest_level | Economy.gdp | linear_drag | |
+| 5 | interest_rate_drags_gdp | Finance.interest_rate | Economy.gdp | linear_drag | |
+| 6 | climate_drags_gdp | Climate.emissions | Economy.gdp | linear_drag | |
+| 7 | aging_drags_gdp | Demographics.aging_ratio | Economy.gdp | linear_drag | |
+| 8 | business_freedom_boosts_gdp | Regulatory.business_freedom | Economy.gdp | proportional_boost | |
+| 9 | digital_infra_boosts_gdp | Technology.digital_infrastructure | Economy.gdp | proportional_boost | |
+| 10 | tech_gdp_boost | Technology.innovation_index + Technology.rd_spending_gdp | Economy.gdp | compound_boost | Two-source |
+| 11 | renewable_reduces_emissions | Energy.renewable_share | Climate.emissions | multiplicative | |
+| 12 | trade_deficit_exchange_pressure | Economy.trade_balance | Finance.exchange_rate | pressure | |
+| 13 | foreign_reserves_pressure | Finance.foreign_reserves | Finance.exchange_rate | pressure | |
+| 14 | unemployment_breeds_unrest | Economy.unemployment | Social.unrest_level | linear_pressure | threshold=0.08 |
+| 15 | inflation_breeds_unrest | Economy.inflation | Social.unrest_level | linear_pressure | threshold=0.10 |
+| 16 | inequality_breeds_unrest | Economy.gini_coefficient | Social.unrest_level | linear_pressure | threshold=0.4 |
+| 17 | gdp_decline_breeds_unrest | Economy.gdp_growth | Social.unrest_level | linear_pressure | operator='<', negative growth |
+| 18 | military_spending_boosts_readiness | Military.spending_gdp_ratio | Military.readiness | proportional_boost | |
+| 19 | unrest_drags_investment | Social.unrest_level | Economy.investment | linear_drag | |
+| 20 | media_freedom_moderates_unrest | Media.press_freedom | Social.unrest_level | multiplicative | Higher press freedom = faster unrest dissipation |
+| 21 | regulatory_burden_drags_gdp | Regulatory.regulatory_burden | Economy.gdp | linear_drag | |
+| 22 | population_growth_boosts_gdp | Demographics.population_growth | Economy.gdp | proportional_boost | |
+| 23 | energy_price_drags_gdp | Energy.energy_price | Economy.gdp | linear_drag | threshold at baseline price |
+| 24 | geopolitics_tension_drags_investment | Diplomacy.tension_index | Economy.investment | linear_drag | Scalar tension index only |
+| 25 | stock_bullish_boosts_confidence | Finance.stock_index | Social.consumer_confidence | proportional_boost | threshold=0.6, operator='>' |
+
+#### Internal, Decay, and Floor Effects (17)
+
+| # | Rule Name | Component.Field | Template | Notes |
+|---|-----------|----------------|----------|-------|
+| 26 | baseline_gdp_growth | Economy.gdp | self_growth | rate from coefficient |
+| 27 | population_natural_growth | Demographics.population | self_growth | |
+| 28 | tension_decay | Diplomacy.tension_index | decay | floor=0 |
+| 29 | unrest_decay | Social.unrest_level | decay | floor=0 |
+| 30 | readiness_decay | Military.readiness | decay | floor=0.1 |
+| 31 | inflation_reversion | Economy.inflation | decay | Reverts toward baseline |
+| 32 | stability_erosion_from_unrest | Social.unrest_level -> Social.stability | linear_pressure | Erosion half of decomposed conditional_decay; threshold=0.5 |
+| 33 | stability_recovery_low_unrest | Social.unrest_level -> Social.stability | decay | Recovery half; max_value=1.0; operator='<' threshold=0.5 |
+| 34 | grievance_tension_floor | Social.grievance -> Diplomacy.tension_index | floor_enforce | |
+| 35 | corruption_floor | Social.corruption | floor_enforce | Minimum corruption level |
+| 36 | emissions_floor | Climate.emissions | floor_enforce | Minimum emissions |
+| 37 | stock_bearish_drags_confidence | Finance.stock_index -> Social.consumer_confidence | linear_drag | threshold=0.4, operator='<' |
+| 38 | innovation_natural_growth | Technology.innovation_index | self_growth | |
+| 39 | debt_accumulation | Finance.debt_gdp_ratio | self_growth | Rate from deficit |
+| 40 | displacement_decay | Social.displacement | decay | floor=0 |
+| 41 | media_trust_erosion | Media.media_trust | decay | Slow natural erosion |
+| 42 | regulatory_inertia | Regulatory.regulatory_burden | decay | Slow regression toward mean |
+
+### 7.3 Seed Data File
 
 Create `scripts/populate_rules_db.py` that generates `data/simulation.duckdb` with all current rules as disabled entries. Running migration enables them one by one.
 
@@ -734,7 +911,7 @@ The Streamlit dashboard gains a "Rules Explorer" tab:
 | Phase | Rules Migrated | Python Code Disabled | Test |
 |-------|---------------|---------------------|------|
 | 0 | Build engine + schema | None | Engine parses all rules, validation passes |
-| 1 | ~42 continuous effects | 8 domain-level update_continuous blocks | Output diff < 1% at 365-day level |
+| 1 | ~42 continuous effects | 11 domain-level update_continuous blocks | Output diff < 1% at 365-day level |
 | 2 | ~38 event handlers | handle_event methods | Event response matches |
 | 3 | ~12 thresholds + decays | check_thresholds | Same events emitted |
 | 4 | Domain internals (where applicable) | Applicable domain code | Full regression test |
@@ -743,21 +920,23 @@ Each phase is independently shippable. Phase 0 has zero behavior change.
 
 **What does NOT migrate (stays in Python permanently):**
 - Trade graph propagation (DependencyGraph)
-- Dict-typed field iteration (diplomatic_tension, etc.)
+- Dict-typed field iteration (diplomatic_tension, etc.) -- geopolitics dict iteration stays in Python; scalar geopolitics effects migrate
 - Taylor Rule interest rate computation
-- Sanction-conditional logic
+- Sanction-conditional logic and sanction trade_balance side-effects (cross-entity lost_volume)
 - Cross-entity relationship-based targeting
+- Military buildup threshold (3-component check exceeds 2-field limit)
+- Crackdown conditional chain (sequential event gating)
 - Any effect requiring multi-component multi-entity source data
 
 ## 10. Implementation Order
 
 | Step | What | Depends On | Estimate |
 |------|------|-----------|----------|
-| 1 | DuckDB schema + RuleEngine class with ~14 templates | Nothing | 3h |
+| 1 | DuckDB schema + RuleEngine class with ~12 templates | Nothing | 3h |
 | 2 | Field access (get/set with component caching) | Step 1 | 1h |
 | 3 | Population script (current rules -> database) | Steps 1-2 | 2h |
 | 4 | TickProcessor integration (rule engine alongside domains) | Steps 1-3 | 2h |
-| 5 | Domain-level migration flags (8 domain checks) | Step 4 | 2h |
+| 5 | Domain-level migration flags (11 domain checks) | Step 4 | 2h |
 | 6 | Migrate ~42 continuous rules (enable + verify) | Step 5 | 4h |
 | 7 | Migrate ~38 event rules | Step 5 | 3h |
 | 8 | Migrate ~12 threshold rules | Step 5 | 1h |
@@ -777,7 +956,7 @@ Each phase is independently shippable. Phase 0 has zero behavior change.
 
 ## 12. Testing Strategy
 
-- **Template unit tests**: Each of ~14 templates tested with known inputs/outputs
+- **Template unit tests**: Each of ~12 templates tested with known inputs/outputs
 - **Rule parity tests**: For each migrated rule, run Python-only vs rule-only, assert output matches within **1% tolerance at 365-day level** (not 0.1% per-tick; floating-point accumulation across 365 ticks makes per-tick exactness impractical)
 - **Integration test**: Full 365-day simulation with all migratable rules in database, compare against Python-only baseline
 - **Regression test**: All 217 existing tests pass with rules engine active
