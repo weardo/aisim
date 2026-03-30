@@ -11,7 +11,7 @@ class MediaDomain:
     name = "media"
     owns = [Media]
     reads = [Social]
-    event_types = {"disinformation_campaign", "press_crackdown", "media_liberalization", "protest"}
+    event_types = {"disinformation_campaign", "press_crackdown", "media_liberalization", "protest", "social_media_trend"}
     heartbeat_interval = 14.0
 
     def __init__(self) -> None:
@@ -33,6 +33,20 @@ class MediaDomain:
             if media is not None:
                 old = media.disinformation_level
                 media.disinformation_level = min(media.disinformation_level + 0.05, 1.0)
+                changes.append(StateChange(
+                    tick=event.time, entity_id=event.source, component="Media",
+                    field="disinformation_level", old_value=old, new_value=media.disinformation_level,
+                    domain=self.name, trigger=f"event:{event.event_type}",
+                    caused_by=event.caused_by,
+                ))
+            return changes
+
+        if event.event_type == "social_media_trend":
+            media = world.get_component(event.source, Media)
+            if media is not None:
+                intensity = event.payload.get("intensity", 0.5)
+                old = media.disinformation_level
+                media.disinformation_level = min(media.disinformation_level + intensity * 0.1, 1.0)
                 changes.append(StateChange(
                     tick=event.time, entity_id=event.source, component="Media",
                     field="disinformation_level", old_value=old, new_value=media.disinformation_level,

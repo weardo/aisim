@@ -14,7 +14,7 @@ class MilitaryDomain:
     name = "military"
     owns = [Military]
     reads = [Economy, Diplomacy, BehaviorProfile, Technology]
-    event_types = {"war_declared", "ceasefire", "military_buildup"}
+    event_types = {"war_declared", "ceasefire", "military_buildup", "coup"}
     heartbeat_interval = 7.0
 
     def __init__(self) -> None:
@@ -35,6 +35,8 @@ class MilitaryDomain:
             return self._handle_buildup(event, world)
         if event.event_type == "ceasefire":
             return self._handle_ceasefire(event, world)
+        if event.event_type == "coup":
+            return self._handle_coup(event, world)
         return []
 
     def _handle_war(self, event: SimEvent, world: WorldState) -> list[StateChange]:
@@ -106,6 +108,30 @@ class MilitaryDomain:
                     field="active_conflicts", old_value=old,
                     new_value=mil.active_conflicts, domain=self.name,
                     trigger=f"event:{event.event_type}",
+                ))
+        return changes
+
+    def _handle_coup(self, event: SimEvent, world: WorldState) -> list[StateChange]:
+        changes: list[StateChange] = []
+        eid = event.source
+        mil = world.get_component(eid, Military)
+        if mil is not None:
+            old_conflicts = mil.active_conflicts
+            mil.active_conflicts += 1
+            changes.append(StateChange(
+                tick=event.time, entity_id=eid, component="Military",
+                field="active_conflicts", old_value=old_conflicts,
+                new_value=mil.active_conflicts, domain=self.name,
+                trigger=f"event:{event.event_type}", caused_by=event.caused_by,
+            ))
+            old_readiness = mil.readiness
+            mil.readiness = min(mil.readiness + 0.2, 1.0)
+            if mil.readiness != old_readiness:
+                changes.append(StateChange(
+                    tick=event.time, entity_id=eid, component="Military",
+                    field="readiness", old_value=old_readiness,
+                    new_value=mil.readiness, domain=self.name,
+                    trigger=f"event:{event.event_type}", caused_by=event.caused_by,
                 ))
         return changes
 

@@ -19,7 +19,7 @@ class SocialDomain:
     event_types = {
         "protest", "social_reform", "crackdown",
         "economic_crisis", "currency_crisis", "energy_crisis",
-        "corruption_crisis",
+        "corruption_crisis", "pandemic", "coup", "regime_change", "social_media_trend",
     }
     heartbeat_interval = 14.0
 
@@ -37,6 +37,27 @@ class SocialDomain:
     def handle_event(self, event: SimEvent, world: WorldState) -> list[StateChange]:
         changes: list[StateChange] = []
         eid = event.source
+
+        if event.event_type == "pandemic":
+            for pid, (s,) in world.get_entities_with(Social):
+                old_unrest = s.unrest_level
+                old_trust = s.public_trust
+                s.unrest_level = min(s.unrest_level + 0.15, 1.0)
+                s.public_trust = max(s.public_trust - 0.10, 0.0)
+                changes.append(StateChange(
+                    tick=event.time, entity_id=pid, component="Social",
+                    field="unrest_level", old_value=old_unrest, new_value=s.unrest_level,
+                    domain=self.name, trigger=f"event:{event.event_type}",
+                    caused_by=event.caused_by,
+                ))
+                changes.append(StateChange(
+                    tick=event.time, entity_id=pid, component="Social",
+                    field="public_trust", old_value=old_trust, new_value=s.public_trust,
+                    domain=self.name, trigger=f"event:{event.event_type}",
+                    caused_by=event.caused_by,
+                ))
+            return changes
+
         social = world.get_component(eid, Social)
         if social is None:
             return changes
@@ -152,6 +173,64 @@ class SocialDomain:
                 domain=self.name, trigger=f"event:{event.event_type}",
                 caused_by=event.caused_by,
             ))
+            changes.append(StateChange(
+                tick=event.time, entity_id=eid, component="Social",
+                field="unrest_level", old_value=old_unrest, new_value=social.unrest_level,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+
+        elif event.event_type == "coup":
+            old_stab = social.stability_index
+            old_unrest = social.unrest_level
+            old_trust = social.public_trust
+            social.stability_index = max(social.stability_index - 0.4, 0.0)
+            social.unrest_level = min(social.unrest_level + 0.3, 1.0)
+            social.public_trust = max(social.public_trust - 0.3, 0.0)
+            changes.append(StateChange(
+                tick=event.time, entity_id=eid, component="Social",
+                field="stability_index", old_value=old_stab, new_value=social.stability_index,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+            changes.append(StateChange(
+                tick=event.time, entity_id=eid, component="Social",
+                field="unrest_level", old_value=old_unrest, new_value=social.unrest_level,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+            changes.append(StateChange(
+                tick=event.time, entity_id=eid, component="Social",
+                field="public_trust", old_value=old_trust, new_value=social.public_trust,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+
+        elif event.event_type == "regime_change":
+            old_stab = social.stability_index
+            old_trust = social.public_trust
+            social.stability_index = max(social.stability_index - 0.2, 0.0)
+            social.public_trust = 0.3
+            changes.append(StateChange(
+                tick=event.time, entity_id=eid, component="Social",
+                field="stability_index", old_value=old_stab, new_value=social.stability_index,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+            changes.append(StateChange(
+                tick=event.time, entity_id=eid, component="Social",
+                field="public_trust", old_value=old_trust, new_value=social.public_trust,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+
+        elif event.event_type == "social_media_trend":
+            effects = event.payload.get("effect", {})
+            intensity = event.payload.get("intensity", 0.5)
+            old_unrest = social.unrest_level
+            social.unrest_level = min(
+                social.unrest_level + effects.get("unrest", intensity * 0.05), 1.0
+            )
             changes.append(StateChange(
                 tick=event.time, entity_id=eid, component="Social",
                 field="unrest_level", old_value=old_unrest, new_value=social.unrest_level,

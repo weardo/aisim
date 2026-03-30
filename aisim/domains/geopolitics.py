@@ -19,6 +19,7 @@ class GeopoliticsDomain:
     event_types = {
         "sanction_imposed", "war_declared", "treaty_signed",
         "protest", "social_crisis", "military_crisis",
+        "coup", "regime_change",
     }
     heartbeat_interval = 7.0
 
@@ -40,6 +41,8 @@ class GeopoliticsDomain:
             return self._handle_internal_instability(event, world)
         if event.event_type == "military_crisis":
             return self._handle_military_crisis(event, world)
+        if event.event_type in ("coup", "regime_change"):
+            return self._handle_political_upheaval(event, world)
         return []
 
     def _handle_sanction(self, event: SimEvent, world: WorldState) -> list[StateChange]:
@@ -103,6 +106,23 @@ class GeopoliticsDomain:
                 domain=self.name, trigger=f"event:{event.event_type}",
                 caused_by=event.caused_by,
             ))
+        return changes
+
+    def _handle_political_upheaval(self, event: SimEvent, world: WorldState) -> list[StateChange]:
+        changes: list[StateChange] = []
+        diplo = world.get_component(event.source, Diplomacy)
+        if diplo is not None:
+            for other_id in list(diplo.diplomatic_tension.keys()):
+                old = diplo.diplomatic_tension[other_id]
+                diplo.diplomatic_tension[other_id] = min(old + 0.2, 1.0)
+                if diplo.diplomatic_tension[other_id] != old:
+                    changes.append(StateChange(
+                        tick=event.time, entity_id=event.source,
+                        component="Diplomacy", field="diplomatic_tension",
+                        old_value=old, new_value=diplo.diplomatic_tension[other_id],
+                        domain=self.name, trigger=f"event:{event.event_type}",
+                        caused_by=event.caused_by,
+                    ))
         return changes
 
     def update_continuous(self, world: WorldState, dt: float, graph: DependencyGraph) -> list[StateChange]:

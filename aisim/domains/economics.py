@@ -30,6 +30,7 @@ class EconomicsDomain:
     event_types = {
         "sanction_imposed", "trade_deal_signed", "resource_shock",
         "currency_crisis", "energy_crisis", "natural_disaster",
+        "pandemic", "financial_crisis", "trade_war", "infrastructure_investment",
     }
     heartbeat_interval = 1.0
 
@@ -53,6 +54,14 @@ class EconomicsDomain:
             return self._handle_energy_crisis(event, world)
         if event.event_type == "natural_disaster":
             return self._handle_natural_disaster(event, world)
+        if event.event_type == "pandemic":
+            return self._handle_pandemic(event, world)
+        if event.event_type == "financial_crisis":
+            return self._handle_financial_crisis(event, world)
+        if event.event_type == "trade_war":
+            return self._handle_trade_war(event, world)
+        if event.event_type == "infrastructure_investment":
+            return self._handle_infrastructure(event, world)
         return []
 
     def _handle_currency_crisis(self, event: SimEvent, world: WorldState) -> list[StateChange]:
@@ -130,6 +139,71 @@ class EconomicsDomain:
                         domain=self.name, trigger=f"event:{event.event_type}",
                         caused_by=event.caused_by,
                     ))
+        return changes
+
+    def _handle_pandemic(self, event: SimEvent, world: WorldState) -> list[StateChange]:
+        changes: list[StateChange] = []
+        gdp_shock = event.payload.get("gdp_shock", -0.05)
+        for eid, (econ,) in world.get_entities_with(Economy):
+            old = econ.gdp
+            econ.gdp *= (1 + gdp_shock)
+            changes.append(StateChange(
+                tick=event.time, entity_id=eid, component="Economy",
+                field="gdp", old_value=old, new_value=econ.gdp,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+        return changes
+
+    def _handle_financial_crisis(self, event: SimEvent, world: WorldState) -> list[StateChange]:
+        changes: list[StateChange] = []
+        severity_map = {"mild": -0.01, "moderate": -0.03, "severe": -0.05, "extreme": -0.10}
+        severity = event.payload.get("severity", "moderate")
+        shock = severity_map.get(severity, -0.03)
+        eid = event.source
+        econ = world.get_component(eid, Economy)
+        if econ:
+            old = econ.gdp
+            econ.gdp *= (1 + shock)
+            changes.append(StateChange(
+                tick=event.time, entity_id=eid, component="Economy",
+                field="gdp", old_value=old, new_value=econ.gdp,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
+        return changes
+
+    def _handle_trade_war(self, event: SimEvent, world: WorldState) -> list[StateChange]:
+        changes: list[StateChange] = []
+        tariff_rate = event.payload.get("tariff_rate", 0.10)
+        source = event.source
+        target = event.target
+        for eid, (tr,) in world.get_entities_with(TradeRelationship):
+            if target is not None and source in tr.parties and target in tr.parties:
+                old_vol = tr.volume
+                tr.volume *= (1 - tariff_rate * 0.5)
+                changes.append(StateChange(
+                    tick=event.time, entity_id=eid, component="TradeRelationship",
+                    field="volume", old_value=old_vol, new_value=tr.volume,
+                    domain=self.name, trigger=f"event:{event.event_type}",
+                    caused_by=event.caused_by,
+                ))
+        return changes
+
+    def _handle_infrastructure(self, event: SimEvent, world: WorldState) -> list[StateChange]:
+        changes: list[StateChange] = []
+        amount = event.payload.get("amount", 0)
+        eid = event.source
+        econ = world.get_component(eid, Economy)
+        if econ and amount > 0:
+            old = econ.gdp
+            econ.gdp += amount * 0.001
+            changes.append(StateChange(
+                tick=event.time, entity_id=eid, component="Economy",
+                field="gdp", old_value=old, new_value=econ.gdp,
+                domain=self.name, trigger=f"event:{event.event_type}",
+                caused_by=event.caused_by,
+            ))
         return changes
 
     def update_continuous(self, world: WorldState, dt: float, graph: DependencyGraph) -> list[StateChange]:
