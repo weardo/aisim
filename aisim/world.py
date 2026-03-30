@@ -79,7 +79,7 @@ class World:
         self._load_data()
         self._apply_overrides()
         self._schedule_events()
-        self._schedule_heartbeats()
+        self._heartbeats_scheduled = False
 
         self.processor = TickProcessor(
             world=self.state, graph=self.graph,
@@ -382,6 +382,9 @@ class World:
                       f"{c.old_value} -> {c.new_value} [{c.trigger}]")
 
     def run(self) -> None:
+        if not self._heartbeats_scheduled:
+            self._schedule_heartbeats()
+            self._heartbeats_scheduled = True
         self.clock.advance_to(float(self.scenario.duration_ticks))
         if self._recorder is not None:
             self._recorder.close()
