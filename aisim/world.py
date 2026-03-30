@@ -29,6 +29,7 @@ from aisim.domains.social import SocialDomain
 from aisim.domains.media import MediaDomain
 from aisim.domains.regulatory import RegulatoryDomain
 from aisim.domains.finance import FinanceDomain
+from aisim.domains.corporate import CorporateDomain
 from aisim.components.military import Military
 from aisim.engine.clock import SimulationClock
 from aisim.engine.ecs import EntityRegistry, WorldState
@@ -65,9 +66,11 @@ class World:
         self.media = MediaDomain()
         self.regulatory = RegulatoryDomain()
         self.finance = FinanceDomain()
+        self.corporate = CorporateDomain()
         self.domains = [
             self.economics, self.geopolitics, self.military, self.demographics, self.technology,
             self.energy, self.climate, self.social, self.media, self.regulatory, self.finance,
+            self.corporate,
         ]
 
         self._recorder: CSVRecorder | None = None
@@ -392,6 +395,16 @@ class World:
                     self.finance, t, dt=7.0),
             )
             day += 7
+
+        # Corporate: monthly heartbeat (every 30 days, offset by 25)
+        day = 25
+        while day <= duration:
+            self.clock.schedule(
+                float(day), priority=2,
+                callback=lambda t, d=day: self._handle_heartbeat(
+                    self.corporate, t, dt=30.0),
+            )
+            day += 30
 
     def _record_analysis(self, changes, current_time: float) -> None:
         self.provenance.record_many(changes)
