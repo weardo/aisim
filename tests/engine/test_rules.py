@@ -253,9 +253,9 @@ def test_populated_database_loads():
     if not os.path.exists(db_path):
         return  # skip if not populated
     engine = RuleEngine(db_path)
-    # All rules are disabled, so no validation errors on missing coefficients
-    assert len(engine._rules) == 0  # all disabled
-    assert len(engine._event_rules) == 0  # all disabled
+    # All rules are now enabled (migration complete)
+    assert len(engine._rules) > 0, "Expected enabled rules in populated DB"
+    assert len(engine._event_rules) > 0, "Expected enabled event rules in populated DB"
     engine.close()
 
 
@@ -269,30 +269,20 @@ def test_rules_engine_zero_behavior_change():
 
 
 def test_single_rule_enabled_fires():
-    """Enabling one rule produces StateChanges with rule: trigger."""
+    """With rules enabled, StateChanges with rule: trigger are produced."""
     db_path = "data/simulation.duckdb"
     if not os.path.exists(db_path):
         return
-    import duckdb
-    con = duckdb.connect(db_path)
-    con.execute("UPDATE rules SET enabled = TRUE WHERE name = 'unrest_natural_decay'")
-    con.close()
-    try:
-        from aisim.world import World
-        world = World.from_scenario("scenarios/baseline.yaml")
-        world.quiet = True
-        world.scenario.duration_ticks = 30
-        world.run()
-        recent = world.provenance.query_recent(n=500)
-        rule_changes = [c for c in recent if c.trigger and "rule:" in c.trigger]
-        assert len(rule_changes) > 0, "Expected rule-triggered state changes"
-    finally:
-        # Close the world's rule engine read-only connection before re-opening write
-        if 'world' in dir() and world.rule_engine is not None:
-            world.rule_engine.close()
-        con = duckdb.connect(db_path)
-        con.execute("UPDATE rules SET enabled = FALSE WHERE name = 'unrest_natural_decay'")
-        con.close()
+    # All rules are now enabled; just verify rule-triggered changes occur
+    from aisim.world import World
+    world = World.from_scenario("scenarios/baseline.yaml")
+    world.quiet = True
+    world.scenario.duration_ticks = 30
+    world.run()
+    # Use a large window because continuous domain changes are interleaved with rule changes
+    recent = world.provenance.query_recent(n=100_000)
+    rule_changes = [c for c in recent if c.trigger and "rule:" in c.trigger]
+    assert len(rule_changes) > 0, "Expected rule-triggered state changes"
 
 
 def test_engine_aggregate_clamp():
