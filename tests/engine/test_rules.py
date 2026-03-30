@@ -247,6 +247,18 @@ def test_engine_threshold_rule():
         os.unlink(path)
 
 
+def test_populated_database_loads():
+    """Verify the populated database loads in the RuleEngine without errors."""
+    db_path = "data/simulation.duckdb"
+    if not os.path.exists(db_path):
+        return  # skip if not populated
+    engine = RuleEngine(db_path)
+    # All rules are disabled, so no validation errors on missing coefficients
+    assert len(engine._rules) == 0  # all disabled
+    assert len(engine._event_rules) == 0  # all disabled
+    engine.close()
+
+
 def test_engine_aggregate_clamp():
     """Rules that push GDP beyond 1% per tick get clamped."""
     path = tempfile.mktemp(suffix=".duckdb")
