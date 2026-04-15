@@ -253,3 +253,105 @@ def test_get_upstream_nonexistent(store_with_entities):
     """get_upstream returns [] for an entity with no incoming trade edges."""
     result = store_with_entities.get_upstream(999)
     assert result == []
+
+
+# ------------------------------------------------------------------
+# Task 5: Sanctions and Tension Query Methods
+# ------------------------------------------------------------------
+
+_SANCTION_PROPS = {
+    "severity": "high",
+    "target_sectors": "oil,finance",
+    "weight": 0.9,
+    "created_tick": 0.0,
+    "updated_tick": 0.0,
+}
+
+
+def test_get_sanctions_received(store_with_entities):
+    """get_sanctions_received returns all SANCTIONS edges pointing TO entity."""
+    store_with_entities.add_edge("SANCTIONS", 1, 3, _SANCTION_PROPS)
+    props2 = {**_SANCTION_PROPS, "severity": "medium", "weight": 0.6}
+    store_with_entities.add_edge("SANCTIONS", 2, 3, props2)
+
+    sanctions = store_with_entities.get_sanctions_received(3)
+    assert len(sanctions) == 2
+    source_eids = {s["source_eid"] for s in sanctions}
+    assert source_eids == {1, 2}
+    for s in sanctions:
+        assert "severity" in s
+        assert "target_sectors" in s
+        assert "weight" in s
+
+
+def test_is_sanctioned(store_with_entities):
+    """is_sanctioned returns False before any SANCTIONS edge, True after."""
+    assert store_with_entities.is_sanctioned(3) is False
+    store_with_entities.add_edge("SANCTIONS", 1, 3, _SANCTION_PROPS)
+    assert store_with_entities.is_sanctioned(3) is True
+
+
+def test_get_tension(store_with_entities):
+    """get_tension returns 0.0 for no RIVALS edge, correct value after adding."""
+    assert store_with_entities.get_tension(1, 2) == pytest.approx(0.0)
+    store_with_entities.add_edge("RIVALS", 1, 2, _RIVALS_PROPS)
+    assert store_with_entities.get_tension(1, 2) == pytest.approx(0.6)
+
+
+def test_get_all_tensions(store_with_entities):
+    """get_all_tensions returns {target_eid: tension} for all RIVALS from eid."""
+    props2 = {**_RIVALS_PROPS, "tension": 0.4, "weight": 0.4}
+    store_with_entities.add_edge("RIVALS", 1, 2, _RIVALS_PROPS)
+    store_with_entities.add_edge("RIVALS", 1, 3, props2)
+
+    tensions = store_with_entities.get_all_tensions(1)
+    assert tensions == {2: pytest.approx(0.6), 3: pytest.approx(0.4)}
+
+
+def test_get_rivals(store_with_entities):
+    """get_rivals returns all target eids from RIVALS edges."""
+    store_with_entities.add_edge("RIVALS", 1, 2, _RIVALS_PROPS)
+    store_with_entities.add_edge("RIVALS", 1, 3, _RIVALS_PROPS)
+
+    rivals = store_with_entities.get_rivals(1)
+    assert set(rivals) == {2, 3}
+
+
+def test_set_tension_creates(store_with_entities):
+    """set_tension creates a new RIVALS edge when none exists."""
+    assert store_with_entities.has_edge("RIVALS", 1, 2) is False
+    store_with_entities.set_tension(1, 2, 0.7)
+    assert store_with_entities.has_edge("RIVALS", 1, 2) is True
+    assert store_with_entities.get_tension(1, 2) == pytest.approx(0.7)
+
+
+def test_set_tension_updates(store_with_entities):
+    """set_tension updates tension on an existing RIVALS edge."""
+    store_with_entities.add_edge("RIVALS", 1, 2, _RIVALS_PROPS)
+    store_with_entities.set_tension(1, 2, 0.95, tick=10.0)
+    assert store_with_entities.get_tension(1, 2) == pytest.approx(0.95)
+
+
+def test_get_sanctions_imposed(store_with_entities):
+    """get_sanctions_imposed returns SANCTIONS edges FROM entity."""
+    store_with_entities.add_edge("SANCTIONS", 1, 2, _SANCTION_PROPS)
+    props3 = {**_SANCTION_PROPS, "severity": "low", "weight": 0.3}
+    store_with_entities.add_edge("SANCTIONS", 1, 3, props3)
+
+    imposed = store_with_entities.get_sanctions_imposed(1)
+    assert len(imposed) == 2
+    target_eids = {s["target_eid"] for s in imposed}
+    assert target_eids == {2, 3}
+    for s in imposed:
+        assert "severity" in s
+        assert "target_sectors" in s
+        assert "weight" in s
+
+
+def test_get_all_sanctioned_entities(store_with_entities):
+    """get_all_sanctioned_entities returns DISTINCT target eids."""
+    store_with_entities.add_edge("SANCTIONS", 1, 3, _SANCTION_PROPS)
+    store_with_entities.add_edge("SANCTIONS", 2, 3, _SANCTION_PROPS)
+
+    sanctioned = store_with_entities.get_all_sanctioned_entities()
+    assert sanctioned == [3]

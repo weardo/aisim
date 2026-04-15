@@ -339,3 +339,149 @@ class GraphStore:
                 "transfer_function": row[2] if row[2] is not None else "linear",
             })
         return rows
+
+    # ------------------------------------------------------------------
+    # Task 5: Sanctions and Tension Query Methods
+    # ------------------------------------------------------------------
+
+    def get_sanctions_received(self, eid: int) -> list[dict]:
+        """Return SANCTIONS edges pointing TO entity.
+
+        Each dict: {"source_eid", "severity", "target_sectors", "weight"}.
+        """
+        q = (
+            f"MATCH (a:Entity)-[r:SANCTIONS]->(b:Entity) "
+            f"WHERE b.eid = {eid} "
+            f"RETURN a.eid, r.severity, r.target_sectors, r.weight"
+        )
+        result = self._conn.execute(q)
+        rows: list[dict] = []
+        while result.has_next():
+            row = result.get_next()
+            rows.append({
+                "source_eid": row[0],
+                "severity": row[1],
+                "target_sectors": row[2],
+                "weight": row[3],
+            })
+        return rows
+
+    def get_sanctions_imposed(self, eid: int) -> list[dict]:
+        """Return SANCTIONS edges FROM entity.
+
+        Each dict: {"target_eid", "severity", "target_sectors", "weight"}.
+        """
+        q = (
+            f"MATCH (a:Entity)-[r:SANCTIONS]->(b:Entity) "
+            f"WHERE a.eid = {eid} "
+            f"RETURN b.eid, r.severity, r.target_sectors, r.weight"
+        )
+        result = self._conn.execute(q)
+        rows: list[dict] = []
+        while result.has_next():
+            row = result.get_next()
+            rows.append({
+                "target_eid": row[0],
+                "severity": row[1],
+                "target_sectors": row[2],
+                "weight": row[3],
+            })
+        return rows
+
+    def is_sanctioned(self, eid: int) -> bool:
+        """Return True if any SANCTIONS edges point to this entity."""
+        q = (
+            f"MATCH (a:Entity)-[r:SANCTIONS]->(b:Entity) "
+            f"WHERE b.eid = {eid} "
+            f"RETURN COUNT(*)"
+        )
+        result = self._conn.execute(q)
+        return result.get_next()[0] > 0
+
+    def get_tension(self, source_eid: int, target_eid: int) -> float:
+        """Return RIVALS edge tension, or 0.0 if no edge exists."""
+        q = (
+            f"MATCH (a:Entity)-[r:RIVALS]->(b:Entity) "
+            f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
+            f"RETURN r.tension"
+        )
+        result = self._conn.execute(q)
+        if result.has_next():
+            return float(result.get_next()[0])
+        return 0.0
+
+    def get_all_tensions(self, eid: int) -> dict[int, float]:
+        """Return all RIVALS edges from entity as {target_eid: tension}."""
+        q = (
+            f"MATCH (a:Entity)-[r:RIVALS]->(b:Entity) "
+            f"WHERE a.eid = {eid} "
+            f"RETURN b.eid, r.tension"
+        )
+        result = self._conn.execute(q)
+        tensions: dict[int, float] = {}
+        while result.has_next():
+            row = result.get_next()
+            tensions[row[0]] = float(row[1])
+        return tensions
+
+    def get_rivals(self, eid: int) -> list[int]:
+        """Return list of target eids from all RIVALS edges originating at eid."""
+        q = (
+            f"MATCH (a:Entity)-[r:RIVALS]->(b:Entity) "
+            f"WHERE a.eid = {eid} "
+            f"RETURN b.eid"
+        )
+        result = self._conn.execute(q)
+        rivals: list[int] = []
+        while result.has_next():
+            rivals.append(result.get_next()[0])
+        return rivals
+
+    def set_tension(
+        self,
+        source_eid: int,
+        target_eid: int,
+        tension: float,
+        tick: float = 0.0,
+    ) -> None:
+        """Create or update a RIVALS edge with the given tension.
+
+        Creates the edge if it doesn't exist; updates tension and weight
+        if it does. weight is set equal to tension.
+        """
+        q_count = (
+            f"MATCH (a:Entity)-[r:RIVALS]->(b:Entity) "
+            f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
+            f"RETURN COUNT(*)"
+        )
+        result = self._conn.execute(q_count)
+        exists = result.get_next()[0] > 0
+
+        if exists:
+            q = (
+                f"MATCH (a:Entity)-[r:RIVALS]->(b:Entity) "
+                f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
+                f"SET r.tension = {tension}, r.weight = {tension}, "
+                f"r.updated_tick = {tick}"
+            )
+            self._conn.execute(q)
+        else:
+            q = (
+                f"MATCH (a:Entity), (b:Entity) "
+                f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
+                f"CREATE (a)-[:RIVALS {{tension: {tension}, weight: {tension}, "
+                f"immutable: false, created_tick: {tick}, "
+                f"updated_tick: {tick}}}]->(b)"
+            )
+            self._conn.execute(q)
+
+    def get_all_sanctioned_entities(self) -> list[int]:
+        """Return DISTINCT target eids from all SANCTIONS edges."""
+        result = self._conn.execute(
+            "MATCH (a:Entity)-[r:SANCTIONS]->(b:Entity) "
+            "RETURN DISTINCT b.eid"
+        )
+        eids: list[int] = []
+        while result.has_next():
+            eids.append(result.get_next()[0])
+        return eids
