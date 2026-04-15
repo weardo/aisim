@@ -135,3 +135,153 @@ class GraphStore:
         for name, eid in name_to_id.items():
             if not self.entity_exists(eid):
                 self.add_entity(eid, name, entity_type)
+
+    # ------------------------------------------------------------------
+    # Task 3: Structural Edge CRUD
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _props_to_kuzu_literal(props: dict) -> str:
+        """Render a properties dict as a Kuzu inline property literal string."""
+        parts: list[str] = []
+        for k, v in props.items():
+            if isinstance(v, bool):
+                parts.append(f"{k}: {str(v).lower()}")
+            elif isinstance(v, str):
+                escaped = v.replace("'", "\\'")
+                parts.append(f"{k}: '{escaped}'")
+            else:
+                parts.append(f"{k}: {v}")
+        return ", ".join(parts)
+
+    def add_edge(
+        self,
+        edge_type: str,
+        source_eid: int,
+        target_eid: int,
+        properties: dict,
+    ) -> None:
+        """Create a directed edge of the given type between two entities."""
+        prop_str = self._props_to_kuzu_literal(properties)
+        q = (
+            f"MATCH (a:Entity), (b:Entity) "
+            f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
+            f"CREATE (a)-[:{edge_type} {{{prop_str}}}]->(b)"
+        )
+        self._conn.execute(q)
+
+    def get_edges_from(self, eid: int, edge_type: str) -> list[dict]:
+        """Return all edges of edge_type going OUT from eid.
+
+        Each dict contains 'target_eid' plus all edge properties.
+        """
+        q = (
+            f"MATCH (a:Entity)-[r:{edge_type}]->(b:Entity) "
+            f"WHERE a.eid = {eid} "
+            f"RETURN b.eid, r.*"
+        )
+        result = self._conn.execute(q)
+        cols = result.get_column_names()
+        rows: list[dict] = []
+        while result.has_next():
+            row = result.get_next()
+            d: dict = {}
+            for i, col in enumerate(cols):
+                if col == "b.eid":
+                    d["target_eid"] = row[i]
+                else:
+                    d[col.split(".", 1)[-1]] = row[i]
+            rows.append(d)
+        return rows
+
+    def get_edges_to(self, eid: int, edge_type: str) -> list[dict]:
+        """Return all edges of edge_type coming IN to eid.
+
+        Each dict contains 'source_eid' plus all edge properties.
+        """
+        q = (
+            f"MATCH (a:Entity)-[r:{edge_type}]->(b:Entity) "
+            f"WHERE b.eid = {eid} "
+            f"RETURN a.eid, r.*"
+        )
+        result = self._conn.execute(q)
+        cols = result.get_column_names()
+        rows: list[dict] = []
+        while result.has_next():
+            row = result.get_next()
+            d: dict = {}
+            for i, col in enumerate(cols):
+                if col == "a.eid":
+                    d["source_eid"] = row[i]
+                else:
+                    d[col.split(".", 1)[-1]] = row[i]
+            rows.append(d)
+        return rows
+
+    def has_edge(self, edge_type: str, source_eid: int, target_eid: int) -> bool:
+        """Return True if a directed edge of edge_type exists between source and target."""
+        q = (
+            f"MATCH (a:Entity)-[r:{edge_type}]->(b:Entity) "
+            f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
+            f"RETURN COUNT(*)"
+        )
+        result = self._conn.execute(q)
+        return result.get_next()[0] > 0
+
+    def update_edge(
+        self,
+        edge_type: str,
+        source_eid: int,
+        target_eid: int,
+        updates: dict,
+    ) -> None:
+        """Update properties on an existing edge.
+
+        Raises ValueError if the edge has immutable=True (checked for RIVALS).
+        """
+        # Check immutability for RIVALS edges
+        if edge_type == "RIVALS":
+            q_check = (
+                f"MATCH (a:Entity)-[r:{edge_type}]->(b:Entity) "
+                f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
+                f"RETURN r.immutable"
+            )
+            result = self._conn.execute(q_check)
+            if result.has_next():
+                row = result.get_next()
+                if row[0] is True:
+                    raise ValueError(
+                        f"Cannot update immutable {edge_type} edge "
+                        f"({source_eid} -> {target_eid})"
+                    )
+
+        set_parts = []
+        for k, v in updates.items():
+            if isinstance(v, bool):
+                set_parts.append(f"r.{k} = {str(v).lower()}")
+            elif isinstance(v, str):
+                escaped = v.replace("'", "\\'")
+                set_parts.append(f"r.{k} = '{escaped}'")
+            else:
+                set_parts.append(f"r.{k} = {v}")
+        set_str = ", ".join(set_parts)
+        q = (
+            f"MATCH (a:Entity)-[r:{edge_type}]->(b:Entity) "
+            f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
+            f"SET {set_str}"
+        )
+        self._conn.execute(q)
+
+    def remove_edge(
+        self,
+        edge_type: str,
+        source_eid: int,
+        target_eid: int,
+    ) -> None:
+        """Delete a directed edge between source and target."""
+        q = (
+            f"MATCH (a:Entity)-[r:{edge_type}]->(b:Entity) "
+            f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
+            f"DELETE r"
+        )
+        self._conn.execute(q)

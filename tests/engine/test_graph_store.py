@@ -105,3 +105,94 @@ def test_sync_entities_idempotent(store):
 
     store.sync_entities(reg)
     store.sync_entities(reg)  # should not raise
+
+
+# ------------------------------------------------------------------
+# Task 3: Structural Edge CRUD
+# ------------------------------------------------------------------
+
+_TRADE_PROPS = {
+    "volume": 100.0,
+    "tariff_rate": 0.05,
+    "dependency_score": 0.7,
+    "weight": 0.8,
+    "transfer_fn": "linear",
+    "sectors": "tech,oil",
+    "created_tick": 0.0,
+    "updated_tick": 0.0,
+}
+
+_RIVALS_PROPS = {
+    "tension": 0.6,
+    "weight": 0.6,
+    "immutable": False,
+    "created_tick": 0.0,
+    "updated_tick": 0.0,
+}
+
+
+def test_add_trade_edge(store_with_entities):
+    """add_edge creates TRADES_WITH; get_edges_from returns correct data."""
+    store_with_entities.add_edge("TRADES_WITH", 1, 2, _TRADE_PROPS)
+    edges = store_with_entities.get_edges_from(1, "TRADES_WITH")
+    assert len(edges) == 1
+    e = edges[0]
+    assert e["target_eid"] == 2
+    assert e["volume"] == pytest.approx(100.0)
+    assert e["tariff_rate"] == pytest.approx(0.05)
+    assert e["weight"] == pytest.approx(0.8)
+    assert e["transfer_fn"] == "linear"
+
+
+def test_add_rivals_edge(store_with_entities):
+    """add_edge creates RIVALS with correct properties."""
+    store_with_entities.add_edge("RIVALS", 1, 2, _RIVALS_PROPS)
+    edges = store_with_entities.get_edges_from(1, "RIVALS")
+    assert len(edges) == 1
+    e = edges[0]
+    assert e["target_eid"] == 2
+    assert e["tension"] == pytest.approx(0.6)
+    assert e["immutable"] is False
+
+
+def test_update_edge(store_with_entities):
+    """update_edge changes properties on an existing mutable edge."""
+    store_with_entities.add_edge("RIVALS", 1, 2, _RIVALS_PROPS)
+    store_with_entities.update_edge("RIVALS", 1, 2, {"tension": 0.9, "updated_tick": 5.0})
+    edges = store_with_entities.get_edges_from(1, "RIVALS")
+    assert edges[0]["tension"] == pytest.approx(0.9)
+
+
+def test_update_immutable_edge_raises(store_with_entities):
+    """update_edge raises ValueError when edge has immutable=True."""
+    immutable_props = {**_RIVALS_PROPS, "immutable": True}
+    store_with_entities.add_edge("RIVALS", 1, 2, immutable_props)
+    with pytest.raises(ValueError, match="immutable"):
+        store_with_entities.update_edge("RIVALS", 1, 2, {"tension": 0.99})
+
+
+def test_get_edges_to(store_with_entities):
+    """get_edges_to returns all incoming edges to a target entity."""
+    store_with_entities.add_edge("TRADES_WITH", 1, 3, _TRADE_PROPS)
+    props2 = {**_TRADE_PROPS, "volume": 200.0}
+    store_with_entities.add_edge("TRADES_WITH", 2, 3, props2)
+
+    edges = store_with_entities.get_edges_to(3, "TRADES_WITH")
+    assert len(edges) == 2
+    source_eids = {e["source_eid"] for e in edges}
+    assert source_eids == {1, 2}
+
+
+def test_remove_edge(store_with_entities):
+    """remove_edge deletes the edge; get_edges_from returns empty list."""
+    store_with_entities.add_edge("RIVALS", 1, 2, _RIVALS_PROPS)
+    assert store_with_entities.has_edge("RIVALS", 1, 2) is True
+    store_with_entities.remove_edge("RIVALS", 1, 2)
+    assert store_with_entities.get_edges_from(1, "RIVALS") == []
+
+
+def test_has_edge(store_with_entities):
+    """has_edge returns False before add, True after."""
+    assert store_with_entities.has_edge("RIVALS", 1, 2) is False
+    store_with_entities.add_edge("RIVALS", 1, 2, _RIVALS_PROPS)
+    assert store_with_entities.has_edge("RIVALS", 1, 2) is True
