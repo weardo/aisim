@@ -485,3 +485,20 @@ class GraphStore:
         while result.has_next():
             eids.append(result.get_next()[0])
         return eids
+
+    # ------------------------------------------------------------------
+    # Task 6: Sync Verification
+    # ------------------------------------------------------------------
+
+    def verify_sync(self, world: object, registry: object) -> None:
+        """Assert all registry entities have corresponding Kuzu nodes.
+
+        Raises AssertionError with message
+        "Entity 'name' (eid=N) missing from Kuzu" for the first mismatch.
+        """
+        name_to_id: dict[str, int] = registry._name_to_id  # type: ignore[attr-defined]
+        for name, eid in name_to_id.items():
+            if not self.entity_exists(eid):
+                raise AssertionError(
+                    f"Entity '{name}' (eid={eid}) missing from Kuzu"
+                )

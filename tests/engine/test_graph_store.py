@@ -355,3 +355,64 @@ def test_get_all_sanctioned_entities(store_with_entities):
 
     sanctioned = store_with_entities.get_all_sanctioned_entities()
     assert sanctioned == [3]
+
+
+# ------------------------------------------------------------------
+# Task 6: Sync Verification
+# ------------------------------------------------------------------
+
+
+def test_verify_sync_passes(store):
+    """verify_sync does not raise when all registry entities have Kuzu nodes."""
+    from aisim.components.economy import Economy
+    from aisim.engine.ecs import EntityRegistry, WorldState
+
+    reg = EntityRegistry()
+    reg.register("usa")
+    reg.register("china")
+
+    world = WorldState()
+    world.create_entity(
+        Economy(gdp=1.0, inflation=0.02, unemployment=0.04,
+                trade_balance=0.0, debt_to_gdp=0.5),
+        entity_id=1,
+    )
+    world.create_entity(
+        Economy(gdp=0.5, inflation=0.03, unemployment=0.05,
+                trade_balance=0.0, debt_to_gdp=0.6),
+        entity_id=2,
+    )
+
+    store.add_entity(1, "usa", "nation")
+    store.add_entity(2, "china", "nation")
+
+    # Should not raise
+    store.verify_sync(world, reg)
+
+
+def test_verify_sync_detects_missing_kuzu_node(store):
+    """verify_sync raises AssertionError when a registry entity lacks a Kuzu node."""
+    from aisim.components.economy import Economy
+    from aisim.engine.ecs import EntityRegistry, WorldState
+
+    reg = EntityRegistry()
+    reg.register("usa")
+    reg.register("china")
+
+    world = WorldState()
+    world.create_entity(
+        Economy(gdp=1.0, inflation=0.02, unemployment=0.04,
+                trade_balance=0.0, debt_to_gdp=0.5),
+        entity_id=1,
+    )
+    world.create_entity(
+        Economy(gdp=0.5, inflation=0.03, unemployment=0.05,
+                trade_balance=0.0, debt_to_gdp=0.6),
+        entity_id=2,
+    )
+
+    # Add 'usa' to Kuzu but NOT 'china'
+    store.add_entity(1, "usa", "nation")
+
+    with pytest.raises(AssertionError, match="china"):
+        store.verify_sync(world, reg)
