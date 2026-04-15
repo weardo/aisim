@@ -92,3 +92,46 @@ class GraphStore:
     def close(self) -> None:
         del self._conn
         del self._db
+
+    # ------------------------------------------------------------------
+    # Task 2: Entity Node CRUD
+    # ------------------------------------------------------------------
+
+    def add_entity(self, eid: int, name: str, entity_type: str) -> None:
+        """Create an Entity node. Raises ValueError if eid already exists."""
+        if self.entity_exists(eid):
+            raise ValueError(f"Entity with eid={eid} already exists")
+        self._conn.execute(
+            "CREATE (:Entity {eid: $eid, name: $name, entity_type: $etype})",
+            {"eid": eid, "name": name, "etype": entity_type},
+        )
+
+    def get_entity(self, eid: int) -> dict | None:
+        """Return entity dict or None if not found."""
+        result = self._conn.execute(
+            "MATCH (e:Entity) WHERE e.eid = $eid "
+            "RETURN e.eid, e.name, e.entity_type",
+            {"eid": eid},
+        )
+        if result.has_next():
+            row = result.get_next()
+            return {"eid": row[0], "name": row[1], "entity_type": row[2]}
+        return None
+
+    def entity_exists(self, eid: int) -> bool:
+        """Return True if an Entity node with the given eid exists."""
+        result = self._conn.execute(
+            "MATCH (e:Entity) WHERE e.eid = $eid RETURN COUNT(*)",
+            {"eid": eid},
+        )
+        return result.get_next()[0] > 0
+
+    def sync_entities(self, registry: object, entity_type: str = "nation") -> None:
+        """Bulk-create Entity nodes from an EntityRegistry.
+
+        Only creates nodes that do not already exist (idempotent).
+        """
+        name_to_id: dict[str, int] = registry._name_to_id  # type: ignore[attr-defined]
+        for name, eid in name_to_id.items():
+            if not self.entity_exists(eid):
+                self.add_entity(eid, name, entity_type)
