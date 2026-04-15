@@ -285,3 +285,57 @@ class GraphStore:
             f"DELETE r"
         )
         self._conn.execute(q)
+
+    # ------------------------------------------------------------------
+    # Task 4: Drop-in get_affected and get_upstream
+    # ------------------------------------------------------------------
+
+    def get_affected(self, entity_id: int) -> list[dict]:
+        """Return downstream trade dependencies for entity_id.
+
+        Replicates the old DependencyGraph interface so TickProcessor works
+        without changes. Queries TRADES_WITH edges going OUT from entity.
+        """
+        q = (
+            f"MATCH (a:Entity)-[r:TRADES_WITH]->(b:Entity) "
+            f"WHERE a.eid = {entity_id} "
+            f"RETURN b.eid, r.weight, r.transfer_fn"
+        )
+        result = self._conn.execute(q)
+        rows: list[dict] = []
+        while result.has_next():
+            row = result.get_next()
+            rows.append({
+                "downstream": row[0],
+                "dep_type": "trade_dependency",
+                "weight": row[1],
+                "component_read": "Economy.trade_balance",
+                "component_write": "Economy.gdp",
+                "transfer_function": row[2] if row[2] is not None else "linear",
+            })
+        return rows
+
+    def get_upstream(self, entity_id: int) -> list[dict]:
+        """Return upstream trade dependencies for entity_id.
+
+        Replicates the old DependencyGraph interface so TickProcessor works
+        without changes. Queries TRADES_WITH edges coming IN to entity.
+        """
+        q = (
+            f"MATCH (a:Entity)-[r:TRADES_WITH]->(b:Entity) "
+            f"WHERE b.eid = {entity_id} "
+            f"RETURN a.eid, r.weight, r.transfer_fn"
+        )
+        result = self._conn.execute(q)
+        rows: list[dict] = []
+        while result.has_next():
+            row = result.get_next()
+            rows.append({
+                "upstream": row[0],
+                "dep_type": "trade_dependency",
+                "weight": row[1],
+                "component_read": "Economy.trade_balance",
+                "component_write": "Economy.gdp",
+                "transfer_function": row[2] if row[2] is not None else "linear",
+            })
+        return rows

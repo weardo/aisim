@@ -196,3 +196,60 @@ def test_has_edge(store_with_entities):
     assert store_with_entities.has_edge("RIVALS", 1, 2) is False
     store_with_entities.add_edge("RIVALS", 1, 2, _RIVALS_PROPS)
     assert store_with_entities.has_edge("RIVALS", 1, 2) is True
+
+
+# ------------------------------------------------------------------
+# Task 4: get_affected and get_upstream
+# ------------------------------------------------------------------
+
+
+def test_get_affected(store_with_entities):
+    """get_affected returns downstream trade deps in DependencyGraph format."""
+    store_with_entities.add_edge("TRADES_WITH", 1, 2, _TRADE_PROPS)
+    props3 = {**_TRADE_PROPS, "weight": 0.5}
+    store_with_entities.add_edge("TRADES_WITH", 1, 3, props3)
+
+    affected = store_with_entities.get_affected(1)
+    assert len(affected) == 2
+
+    downstream_eids = {a["downstream"] for a in affected}
+    assert downstream_eids == {2, 3}
+
+    for a in affected:
+        assert a["dep_type"] == "trade_dependency"
+        assert a["component_read"] == "Economy.trade_balance"
+        assert a["component_write"] == "Economy.gdp"
+        assert "weight" in a
+        assert "transfer_function" in a
+
+
+def test_get_upstream(store_with_entities):
+    """get_upstream returns incoming trade deps in DependencyGraph format."""
+    store_with_entities.add_edge("TRADES_WITH", 1, 3, _TRADE_PROPS)
+    props2 = {**_TRADE_PROPS, "weight": 0.4}
+    store_with_entities.add_edge("TRADES_WITH", 2, 3, props2)
+
+    upstream = store_with_entities.get_upstream(3)
+    assert len(upstream) == 2
+
+    upstream_eids = {u["upstream"] for u in upstream}
+    assert upstream_eids == {1, 2}
+
+    for u in upstream:
+        assert u["dep_type"] == "trade_dependency"
+        assert u["component_read"] == "Economy.trade_balance"
+        assert u["component_write"] == "Economy.gdp"
+        assert "weight" in u
+        assert "transfer_function" in u
+
+
+def test_get_affected_nonexistent(store_with_entities):
+    """get_affected returns [] for an entity with no outgoing trade edges."""
+    result = store_with_entities.get_affected(999)
+    assert result == []
+
+
+def test_get_upstream_nonexistent(store_with_entities):
+    """get_upstream returns [] for an entity with no incoming trade edges."""
+    result = store_with_entities.get_upstream(999)
+    assert result == []
