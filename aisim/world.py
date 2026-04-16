@@ -155,6 +155,13 @@ class World:
         self._schedule_events()
         self._register_recurring_events()
 
+        # Phase 4: write a tick-0 checkpoint so state_at(tick < 30) has a
+        # base to reconstruct from. Bootstrap edges logged their creation
+        # as "create" Mutation rows that don't record full property values
+        # (only existence) — without this snapshot, pre-first-checkpoint
+        # reconstruction would see empty/default-valued edges.
+        CheckpointWriter(self._checkpoint_dir).write(self.graph, tick=0.0)
+
         from aisim.engine.consequence_engine import ConsequenceEngine
 
         def _name_of(eid: int) -> str:
@@ -510,11 +517,14 @@ class World:
             if event is None:
                 break
 
-            # Phase 4: Trigger periodic checkpoints when the event's tick
-            # crosses the next scheduled checkpoint tick. The while-loop
-            # handles the case where a long time gap causes multiple
-            # checkpoints to fire.
-            while event.time >= self._next_checkpoint_tick:
+            # Phase 4: Trigger periodic checkpoints when the NEXT event's
+            # tick is strictly past the next scheduled checkpoint. At that
+            # point all events at ckpt_tick and earlier have been fully
+            # dispatched, so the snapshot reflects POST-tick state. This
+            # pairs with the temporal_view replay filter `m.tick > ckpt`,
+            # which expects the checkpoint to already include tick-ckpt
+            # mutations.
+            while event.time > self._next_checkpoint_tick:
                 CheckpointWriter(self._checkpoint_dir).write(
                     self.graph, tick=self._next_checkpoint_tick,
                 )
@@ -573,6 +583,16 @@ class World:
 
         # Flush remaining buffered scheduled events at loop end.
         self._flush_event_buffer()
+
+        # Phase 4: flush pending checkpoints out to `until_tick`. The
+        # in-loop checkpoint only fires when a later event arrives past
+        # the boundary, so runs that end exactly on (or just past) a
+        # checkpoint boundary would otherwise miss their final snapshot.
+        while self._next_checkpoint_tick <= until_tick:
+            CheckpointWriter(self._checkpoint_dir).write(
+                self.graph, tick=self._next_checkpoint_tick,
+            )
+            self._next_checkpoint_tick += self._checkpoint_interval_ticks
 
     def _flush_event_buffer(self) -> None:
         if not self._event_persist_buffer:
