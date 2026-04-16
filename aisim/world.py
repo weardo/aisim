@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import os
+import tempfile
 
 from aisim.calibration.coefficients import Coefficients
 from aisim.analysis.anomaly import AnomalyDetector
@@ -9,13 +10,12 @@ from aisim.analysis.provenance import ProvenanceStore
 from aisim.analysis.volatility import VolatilityTracker
 from aisim.components.behavior import BehaviorProfile
 from aisim.components.economy import Economy
-from aisim.components.diplomacy import Diplomacy
-from aisim.components.relationships import TradeRelationship
 from aisim.data.loader import (
-    load_nations, load_trade, load_alliances, load_profiles,
+    load_nations, load_profiles,
     load_military, load_demographics, load_technology,
     load_energy, load_climate, load_social, load_media, load_regulatory, load_finance,
     load_corporations, load_history,
+    load_trade_edges, load_alliance_edges, load_history_edges,
 )
 from aisim.components.corporation import Corporation
 from aisim.domains.economics import EconomicsDomain
@@ -34,7 +34,7 @@ from aisim.components.military import Military
 from aisim.engine.clock import SimulationClock
 from aisim.engine.ecs import EntityRegistry, WorldState
 from aisim.engine.event_bus import EventBus, SimEvent
-from aisim.engine.graph import DependencyGraph
+from aisim.engine.graph_store import GraphStore
 from aisim.engine.propagation import TickProcessor
 from aisim.output import CSVRecorder
 from aisim.scenario import Scenario
@@ -53,7 +53,10 @@ class World:
             self.state.coefficients = coefficients
         self.clock = SimulationClock()
         self.bus = EventBus()
-        self.graph = DependencyGraph()
+        # GraphStore is Kuzu-backed; each World gets an isolated DB file so
+        # multiple worlds (e.g. sensitivity runs) can coexist.
+        self._graph_db_dir = tempfile.mkdtemp(prefix="aisim_graph_")
+        self.graph = GraphStore(os.path.join(self._graph_db_dir, "world.kuzu"))
 
         self.economics = EconomicsDomain()
         self.geopolitics = GeopoliticsDomain()
@@ -134,12 +137,16 @@ class World:
             for row in csv.DictReader(f):
                 self._nation_names.append(row["name"])
 
+        # Sync nation entities into Kuzu before any edges are added.
+        self.graph.sync_entities(self.registry, entity_type="nation")
+
         trade_path = os.path.join(base, "trade.csv")
-        load_trade(trade_path, self.registry, self.state)
-        self._build_trade_graph(trade_path)
+        if os.path.exists(trade_path):
+            load_trade_edges(trade_path, self.registry, self.graph)
 
         alliances_path = os.path.join(base, "alliances.csv")
-        load_alliances(alliances_path, self.registry, self.state)
+        if os.path.exists(alliances_path):
+            load_alliance_edges(alliances_path, self.registry, self.graph)
 
         profiles_path = os.path.join(base, "profiles.csv")
         load_profiles(profiles_path, self.registry, self.state)
@@ -159,14 +166,17 @@ class World:
         corps_path = os.path.join(base, "corporations.csv")
         if os.path.exists(corps_path):
             load_corporations(corps_path, self.registry, self.state)
+            self.graph.sync_entities(self.registry, entity_type="corporation")
 
         shadow_path = os.path.join(base, "shadow_entities.csv")
         if os.path.exists(shadow_path):
             load_corporations(shadow_path, self.registry, self.state)
+            self.graph.sync_entities(self.registry, entity_type="shadow")
 
         history_path = os.path.join(base, "history.csv")
         if os.path.exists(history_path):
             load_history(history_path, self.registry, self.state)
+            load_history_edges(history_path, self.registry, self.graph)
 
         energy_path = os.path.join(base, "energy.csv")
         if os.path.exists(energy_path):
@@ -192,32 +202,6 @@ class World:
         if os.path.exists(finance_path):
             load_finance(finance_path, self.registry, self.state)
 
-    def _build_trade_graph(self, trade_path: str) -> None:
-        with open(trade_path) as f:
-            for row in csv.DictReader(f):
-                a_id = self.registry.id_of(row["party_a"])
-                b_id = self.registry.id_of(row["party_b"])
-                # Annualize and attenuate: dependency_score is a yearly impact fraction
-                # Divide by 365 (daily ticks) and further by 10 (each nation has ~10
-                # trade partners, effects are additive, so individual weights must be small)
-                weight = float(row["dependency_score"]) / 3650.0
-
-                # Both directions: changes in a affect b and vice versa
-                self.graph.add_dependency(
-                    upstream=a_id, downstream=b_id,
-                    dep_type="trade_dependency", weight=weight,
-                    component_read="Economy.trade_balance",
-                    component_write="Economy.gdp",
-                    transfer_function="linear_dampened",
-                )
-                self.graph.add_dependency(
-                    upstream=b_id, downstream=a_id,
-                    dep_type="trade_dependency", weight=weight,
-                    component_read="Economy.trade_balance",
-                    component_write="Economy.gdp",
-                    transfer_function="linear_dampened",
-                )
-
     def _apply_overrides(self) -> None:
         for entity_name, fields in self.scenario.overrides.items():
             eid = self.registry.id_of(entity_name)
@@ -226,7 +210,6 @@ class World:
                 component_map = {
                     "economy": Economy,
                     "behavior": BehaviorProfile,
-                    "diplomacy": Diplomacy,
                 }
                 comp_type = component_map.get(component_name.lower())
                 if comp_type is None:
@@ -498,3 +481,14 @@ class World:
 
     def close(self) -> None:
         self.provenance.close()
+        # Release the Kuzu graph database and remove its temp dir.
+        try:
+            self.graph.close()
+        except Exception:
+            pass
+        try:
+            import shutil
+            if getattr(self, "_graph_db_dir", None):
+                shutil.rmtree(self._graph_db_dir, ignore_errors=True)
+        except Exception:
+            pass
