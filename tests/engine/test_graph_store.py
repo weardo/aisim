@@ -470,3 +470,88 @@ def test_create_event_nullable_target(store):
     )
     event = store.get_event(eid)
     assert event["target_eid"] is None
+
+
+# ------------------------------------------------------------------
+# Phase 3 Task 1: Causal edge tables + bulk writers
+# ------------------------------------------------------------------
+
+
+def test_causal_edge_schemas_created(store):
+    """AFFECTS, MUTATES, TRIGGERS edge tables exist after init."""
+    tables = store.list_tables()
+    assert "AFFECTS" in tables
+    assert "MUTATES" in tables
+    assert "TRIGGERS" in tables
+
+
+def test_bulk_create_affects(store):
+    """Batch-insert AFFECTS edges from Event nodes to Entity nodes."""
+    store.add_entity(1, "usa", "nation")
+    store.add_entity(2, "china", "nation")
+    eid = store.create_event(
+        event_type="tariff_imposed", tick=30.0, severity="heavy",
+        source_eid=1, target_eid=2, origin="scenario", payload="{}",
+    )
+    rows = [
+        {"event_id": eid, "target_eid": 2,
+         "impact": -0.15, "component": "Economy", "field": "gdp",
+         "horizon": "immediate", "confidence": 0.9,
+         "hop_depth": 0, "path_signature": "usa-[SANCTIONS]->china"},
+        {"event_id": eid, "target_eid": 1,
+         "impact": 0.02, "component": "Economy", "field": "gdp",
+         "horizon": "medium", "confidence": 0.4,
+         "hop_depth": 1, "path_signature": "usa-[SANCTIONS]->china<-[TRADES_WITH]-usa"},
+    ]
+    store.bulk_create_affects(rows)
+    result = store._conn.execute(
+        "MATCH (e:Event)-[a:AFFECTS]->(x:Entity) RETURN COUNT(a)"
+    )
+    assert result.get_next()[0] == 2
+
+
+def test_bulk_create_mutates(store):
+    """Batch-insert MUTATES edges (Event -> Entity, other end of mutated edge)."""
+    store.add_entity(1, "usa", "nation")
+    store.add_entity(2, "china", "nation")
+    eid = store.create_event(
+        event_type="tariff_imposed", tick=30.0, severity="heavy",
+        source_eid=1, target_eid=2, origin="scenario", payload="{}",
+    )
+    rows = [
+        {"event_id": eid, "target_eid": 2,
+         "edge_type": "TRADES_WITH", "other_eid": 1, "field": "volume",
+         "old_value": 500000000000.0, "new_value": 380000000000.0},
+    ]
+    store.bulk_create_mutates(rows)
+    result = store._conn.execute(
+        "MATCH (e:Event)-[m:MUTATES]->(x:Entity) RETURN m.edge_type, m.new_value"
+    )
+    row = result.get_next()
+    assert row[0] == "TRADES_WITH"
+    assert row[1] == 380000000000.0
+
+
+def test_bulk_create_triggers(store):
+    """Batch-insert TRIGGERS edges between two Event nodes."""
+    store.add_entity(1, "usa", "nation")
+    store.add_entity(2, "china", "nation")
+    parent = store.create_event(
+        event_type="tariff_imposed", tick=30.0, severity="heavy",
+        source_eid=1, target_eid=2, origin="scenario", payload="{}",
+    )
+    child = store.create_event(
+        event_type="trade_war", tick=31.0, severity="moderate",
+        source_eid=2, target_eid=1, origin="cascade", payload="{}",
+    )
+    store.bulk_create_triggers([
+        {"parent_event_id": parent, "child_event_id": child,
+         "delay_ticks": 1.0, "probability": 0.6, "mechanism": "cascade"},
+    ])
+    result = store._conn.execute(
+        "MATCH (p:Event)-[t:TRIGGERS]->(c:Event) "
+        "RETURN t.probability, t.mechanism"
+    )
+    row = result.get_next()
+    assert row[0] == 0.6
+    assert row[1] == "cascade"

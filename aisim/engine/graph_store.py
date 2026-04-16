@@ -87,6 +87,24 @@ class GraphStore:
             "contested BOOLEAN, shared_resources STRING, weight DOUBLE, "
             "created_tick DOUBLE)"
         )
+        self._conn.execute(
+            "CREATE REL TABLE IF NOT EXISTS AFFECTS("
+            "FROM Event TO Entity, "
+            "impact DOUBLE, component STRING, field STRING, "
+            "horizon STRING, confidence DOUBLE, "
+            "hop_depth INT16, path_signature STRING)"
+        )
+        self._conn.execute(
+            "CREATE REL TABLE IF NOT EXISTS MUTATES("
+            "FROM Event TO Entity, "
+            "edge_type STRING, other_eid INT64, field STRING, "
+            "old_value DOUBLE, new_value DOUBLE)"
+        )
+        self._conn.execute(
+            "CREATE REL TABLE IF NOT EXISTS TRIGGERS("
+            "FROM Event TO Event, "
+            "delay_ticks DOUBLE, probability DOUBLE, mechanism STRING)"
+        )
 
     def list_tables(self) -> list[str]:
         result = self._conn.execute("CALL show_tables() RETURN name")
@@ -724,6 +742,96 @@ class GraphStore:
                 "payload": row[6],
             }
         return None
+
+    # ------------------------------------------------------------------
+    # Causal edge writers (Phase 3)
+    # ------------------------------------------------------------------
+
+    def bulk_create_affects(self, rows: list[dict]) -> None:
+        """Batch-insert AFFECTS edges from Event to Entity via UNWIND.
+
+        Each row must have keys: event_id, target_eid, impact, component,
+        field, horizon, confidence, hop_depth, path_signature.
+        """
+        if not rows:
+            return
+        batch = [
+            {
+                "event_id": int(r["event_id"]),
+                "target_eid": int(r["target_eid"]),
+                "impact": float(r["impact"]),
+                "component": r["component"],
+                "field": r["field"],
+                "horizon": r["horizon"],
+                "confidence": float(r["confidence"]),
+                "hop_depth": int(r["hop_depth"]),
+                "path_signature": r["path_signature"],
+            }
+            for r in rows
+        ]
+        self._conn.execute(
+            "UNWIND $batch AS row "
+            "MATCH (e:Event), (x:Entity) "
+            "WHERE e.event_id = row.event_id AND x.eid = row.target_eid "
+            "CREATE (e)-[:AFFECTS {"
+            "impact: row.impact, component: row.component, field: row.field, "
+            "horizon: row.horizon, confidence: row.confidence, "
+            "hop_depth: CAST(row.hop_depth, 'INT16'), "
+            "path_signature: row.path_signature}]->(x)",
+            {"batch": batch},
+        )
+
+    def bulk_create_mutates(self, rows: list[dict]) -> None:
+        """Batch-insert MUTATES edges from Event to Entity."""
+        if not rows:
+            return
+        batch = [
+            {
+                "event_id": int(r["event_id"]),
+                "target_eid": int(r["target_eid"]),
+                "edge_type": r["edge_type"],
+                "other_eid": int(r["other_eid"]),
+                "field": r["field"],
+                "old_value": float(r["old_value"]),
+                "new_value": float(r["new_value"]),
+            }
+            for r in rows
+        ]
+        self._conn.execute(
+            "UNWIND $batch AS row "
+            "MATCH (e:Event), (x:Entity) "
+            "WHERE e.event_id = row.event_id AND x.eid = row.target_eid "
+            "CREATE (e)-[:MUTATES {"
+            "edge_type: row.edge_type, other_eid: row.other_eid, "
+            "field: row.field, "
+            "old_value: row.old_value, new_value: row.new_value}]->(x)",
+            {"batch": batch},
+        )
+
+    def bulk_create_triggers(self, rows: list[dict]) -> None:
+        """Batch-insert TRIGGERS edges Event -> Event."""
+        if not rows:
+            return
+        batch = [
+            {
+                "parent_event_id": int(r["parent_event_id"]),
+                "child_event_id": int(r["child_event_id"]),
+                "delay_ticks": float(r["delay_ticks"]),
+                "probability": float(r["probability"]),
+                "mechanism": r["mechanism"],
+            }
+            for r in rows
+        ]
+        self._conn.execute(
+            "UNWIND $batch AS row "
+            "MATCH (p:Event), (c:Event) "
+            "WHERE p.event_id = row.parent_event_id "
+            "AND c.event_id = row.child_event_id "
+            "CREATE (p)-[:TRIGGERS {"
+            "delay_ticks: row.delay_ticks, probability: row.probability, "
+            "mechanism: row.mechanism}]->(c)",
+            {"batch": batch},
+        )
 
     # ------------------------------------------------------------------
     # Task 6: Sync Verification
