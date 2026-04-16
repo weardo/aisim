@@ -1,6 +1,5 @@
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent
-import tempfile
 from aisim.engine.graph_store import GraphStore
 from aisim.components.economy import Economy
 from aisim.components.military import Military
@@ -8,7 +7,7 @@ from aisim.components.energy import Energy
 
 
 def _make_graph() -> GraphStore:
-    return GraphStore(tempfile.mkdtemp(prefix="aisim_test_graph_"))
+    return GraphStore.create_temp(prefix="aisim_test_graph_")
 from aisim.domains.energy import EnergyDomain
 
 

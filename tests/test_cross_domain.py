@@ -1,5 +1,3 @@
-import tempfile
-
 from aisim.engine.ecs import WorldState
 from aisim.engine.graph_store import GraphStore
 from aisim.components.economy import Economy
@@ -17,7 +15,7 @@ from aisim.domains.economics import EconomicsDomain
 
 
 def _make_graph() -> GraphStore:
-    return GraphStore(tempfile.mkdtemp(prefix="aisim_test_graph_"))
+    return GraphStore.create_temp(prefix="aisim_test_graph_")
 
 
 def _make_full_entity(ws, **overrides):

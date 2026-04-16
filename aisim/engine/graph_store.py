@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 
 import kuzu
 
@@ -14,6 +15,10 @@ class GraphStore:
     Args:
         db_path: Path for the Kuzu database file. If an existing directory is
             provided, the database file is created as ``graph.db`` inside it.
+
+    For throwaway stores (tests, scenario runs), use ``GraphStore.create_temp()``
+    — it creates a self-cleaning ``TemporaryDirectory`` that survives even if
+    ``.close()`` is never called (auto-removed on GC or interpreter exit).
     """
 
     def __init__(self, db_path: str) -> None:
@@ -24,7 +29,28 @@ class GraphStore:
             db_path = os.path.join(db_path, "graph.db")
         self._db = kuzu.Database(db_path)
         self._conn = kuzu.Connection(self._db)
+        # If the store was created via create_temp(), this holds a
+        # TemporaryDirectory that will auto-clean on GC / exit.
+        self._owned_tmpdir: tempfile.TemporaryDirectory | None = None
         self._init_schema()
+
+    @classmethod
+    def create_temp(cls, prefix: str = "aisim_graph_") -> "GraphStore":
+        """Create a GraphStore backed by a self-managing temp directory.
+
+        The temp dir is cleaned up automatically:
+          - when ``.close()`` is called explicitly
+          - when the GraphStore (and its owned TemporaryDirectory) is
+            garbage-collected
+          - when the Python interpreter exits normally
+
+        This is the recommended constructor for tests and scenario runs —
+        callers don't need to remember to call ``.close()``.
+        """
+        tmpdir = tempfile.TemporaryDirectory(prefix=prefix)
+        store = cls(os.path.join(tmpdir.name, "graph.db"))
+        store._owned_tmpdir = tmpdir
+        return store
 
     def _init_schema(self) -> None:
         self._conn.execute(
@@ -105,6 +131,18 @@ class GraphStore:
             "FROM Event TO Event, "
             "delay_ticks DOUBLE, probability DOUBLE, mechanism STRING)"
         )
+        # Mutation log — every structural edge create/update/dissolve.
+        # Not a relationship: it's a log row, stored as a node table with
+        # an auto-increment id. Stored in the same Kuzu DB so temporal
+        # reconstruction is a single connection.
+        self._conn.execute(
+            "CREATE NODE TABLE IF NOT EXISTS Mutation("
+            "mutation_id INT64, event_id INT64, "
+            "edge_type STRING, source_eid INT64, target_eid INT64, "
+            "field STRING, old_value DOUBLE, new_value DOUBLE, "
+            "tick DOUBLE, action STRING, "
+            "PRIMARY KEY (mutation_id))"
+        )
 
     def list_tables(self) -> list[str]:
         result = self._conn.execute("CALL show_tables() RETURN name")
@@ -114,8 +152,28 @@ class GraphStore:
         return tables
 
     def close(self) -> None:
-        del self._conn
-        del self._db
+        """Release Kuzu resources and, if this store owns a TemporaryDirectory
+        (created via ``create_temp``), clean it up.
+
+        Safe to call multiple times.
+        """
+        try:
+            del self._conn
+        except AttributeError:
+            pass
+        try:
+            del self._db
+        except AttributeError:
+            pass
+        tmp = getattr(self, "_owned_tmpdir", None)
+        if tmp is not None:
+            try:
+                tmp.cleanup()
+            except Exception:
+                # TemporaryDirectory.cleanup raises if already cleaned
+                # on Windows / certain Python versions. Idempotent-safe.
+                pass
+            self._owned_tmpdir = None
 
     # ------------------------------------------------------------------
     # Task 2: Entity Node CRUD
@@ -201,29 +259,35 @@ class GraphStore:
         source_eid: int,
         target_eid: int,
         properties: dict,
+        tick: float = 0.0,
+        event_id: int | None = None,
     ) -> None:
-        """Create a directed edge of the given type between two entities."""
+        """Create a directed edge. Logs a create-mutation when tick is
+        provided (or always, with tick=0 default)."""
         prop_str = self._props_to_kuzu_literal(properties)
         q = (
             f"MATCH (a:Entity), (b:Entity) "
-            f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
+            f"WHERE a.eid = {int(source_eid)} AND b.eid = {int(target_eid)} "
             f"CREATE (a)-[:{edge_type} {{{prop_str}}}]->(b)"
         )
         self._conn.execute(q)
+        self._log_mutation(
+            edge_type, source_eid, target_eid,
+            field="", old_value=0.0, new_value=0.0,
+            tick=tick, action="create", event_id=event_id,
+        )
 
-    def bulk_add_edges(self, edge_type: str, rows: list[dict]) -> None:
-        """Bulk-create edges of the given type via a single UNWIND query.
-
-        Each row must contain 'src' and 'tgt' keys (entity IDs) plus any
-        properties defined on the edge table. All rows must have the same
-        property keys (inferred from the first row).
-
-        ~10x faster than calling add_edge in a loop — use for loading CSVs
-        or any batch of >10 edges.
-        """
+    def bulk_add_edges(
+        self,
+        edge_type: str,
+        rows: list[dict],
+        tick: float = 0.0,
+        event_id: int | None = None,
+    ) -> None:
+        """Batch-insert edges via UNWIND. Each row has src, tgt, and the
+        edge's properties. Logs one create-mutation per row."""
         if not rows:
             return
-        # Infer property field names from first row (excluding src/tgt)
         prop_keys = [k for k in rows[0] if k not in ("src", "tgt")]
         prop_assignments = ", ".join(f"{k}: row.{k}" for k in prop_keys)
         q = (
@@ -233,6 +297,22 @@ class GraphStore:
             f"CREATE (a)-[:{edge_type} {{{prop_assignments}}}]->(b)"
         )
         self._conn.execute(q, {"batch": rows})
+        # One create-mutation per row
+        log_rows = [
+            {
+                "event_id": event_id,
+                "edge_type": edge_type,
+                "source_eid": int(r["src"]),
+                "target_eid": int(r["tgt"]),
+                "field": "",
+                "old_value": 0.0,
+                "new_value": 0.0,
+                "tick": tick,
+                "action": "create",
+            }
+            for r in rows
+        ]
+        self.bulk_create_mutations(log_rows)
 
     def get_edges_from(self, eid: int, edge_type: str) -> list[dict]:
         """Return all edges of edge_type going OUT from eid.
@@ -298,57 +378,84 @@ class GraphStore:
         source_eid: int,
         target_eid: int,
         updates: dict,
+        tick: float = 0.0,
+        event_id: int | None = None,
     ) -> None:
-        """Update properties on an existing edge.
+        """Update edge properties. Preserves the immutable-RIVALS guard.
 
-        Raises ValueError if the edge has immutable=True (checked for RIVALS).
+        Captures old values before the SET (in a separate query) and writes
+        one update-mutation row per numeric field updated.
         """
-        # Check immutability for RIVALS edges
+        # Preserve existing immutable-RIVALS guard
         if edge_type == "RIVALS":
-            q_check = (
-                f"MATCH (a:Entity)-[r:{edge_type}]->(b:Entity) "
-                f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
-                f"RETURN r.immutable"
+            result = self._conn.execute(
+                "MATCH (a:Entity)-[r:RIVALS]->(b:Entity) "
+                "WHERE a.eid = $src AND b.eid = $tgt RETURN r.immutable",
+                {"src": int(source_eid), "tgt": int(target_eid)},
             )
-            result = self._conn.execute(q_check)
-            if result.has_next():
-                row = result.get_next()
-                if row[0] is True:
-                    raise ValueError(
-                        f"Cannot update immutable {edge_type} edge "
-                        f"({source_eid} -> {target_eid})"
-                    )
+            if result.has_next() and result.get_next()[0]:
+                raise ValueError(
+                    f"Cannot update immutable RIVALS edge "
+                    f"{source_eid}->{target_eid}"
+                )
 
-        set_parts = []
-        for k, v in updates.items():
-            if isinstance(v, bool):
-                set_parts.append(f"r.{k} = {str(v).lower()}")
-            elif isinstance(v, str):
-                escaped = v.replace("'", "\\'")
-                set_parts.append(f"r.{k} = '{escaped}'")
-            else:
-                set_parts.append(f"r.{k} = {v}")
-        set_str = ", ".join(set_parts)
-        q = (
+        # Capture old values for each changed field
+        old_values: dict[str, float] = {}
+        fields_list = list(updates.keys())
+        if fields_list:
+            return_clause = ", ".join(f"r.{k}" for k in fields_list)
+            pre = self._conn.execute(
+                f"MATCH (a:Entity)-[r:{edge_type}]->(b:Entity) "
+                f"WHERE a.eid = $src AND b.eid = $tgt "
+                f"RETURN {return_clause}",
+                {"src": int(source_eid), "tgt": int(target_eid)},
+            )
+            if pre.has_next():
+                row = pre.get_next()
+                for i, k in enumerate(fields_list):
+                    try:
+                        old_values[k] = float(row[i])
+                    except (TypeError, ValueError):
+                        old_values[k] = 0.0
+
+        # Apply the SET
+        set_clauses = ", ".join(f"r.{k} = ${k}" for k in updates)
+        self._conn.execute(
             f"MATCH (a:Entity)-[r:{edge_type}]->(b:Entity) "
-            f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
-            f"SET {set_str}"
+            f"WHERE a.eid = $src AND b.eid = $tgt SET {set_clauses}",
+            {"src": int(source_eid), "tgt": int(target_eid), **updates},
         )
-        self._conn.execute(q)
+
+        # Log one mutation per numeric field changed
+        for k, new_val in updates.items():
+            if not isinstance(new_val, (int, float)):
+                continue
+            self._log_mutation(
+                edge_type, source_eid, target_eid,
+                field=k, old_value=old_values.get(k, 0.0),
+                new_value=float(new_val),
+                tick=tick, action="update", event_id=event_id,
+            )
 
     def remove_edge(
         self,
         edge_type: str,
         source_eid: int,
         target_eid: int,
+        tick: float = 0.0,
+        event_id: int | None = None,
     ) -> None:
-        """Delete a directed edge between source and target."""
-        q = (
+        """Delete an edge and log a dissolve-mutation."""
+        self._conn.execute(
             f"MATCH (a:Entity)-[r:{edge_type}]->(b:Entity) "
-            f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
-            f"DELETE r"
+            f"WHERE a.eid = $src AND b.eid = $tgt DELETE r",
+            {"src": int(source_eid), "tgt": int(target_eid)},
         )
-        self._conn.execute(q)
+        self._log_mutation(
+            edge_type, source_eid, target_eid,
+            field="", old_value=0.0, new_value=0.0,
+            tick=tick, action="dissolve", event_id=event_id,
+        )
 
     # ------------------------------------------------------------------
     # Task 4: Drop-in get_affected and get_upstream
@@ -507,50 +614,47 @@ class GraphStore:
         target_eid: int,
         tension: float,
         tick: float = 0.0,
+        event_id: int | None = None,
     ) -> None:
-        """Create or update a RIVALS edge with the given tension.
-
-        Creates the edge if it doesn't exist; updates tension and weight
-        if it does. weight is set equal to tension.
-        """
-        q_count = (
-            f"MATCH (a:Entity)-[r:RIVALS]->(b:Entity) "
-            f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
-            f"RETURN COUNT(*)"
-        )
-        result = self._conn.execute(q_count)
-        exists = result.get_next()[0] > 0
-
-        if exists:
-            q = (
-                f"MATCH (a:Entity)-[r:RIVALS]->(b:Entity) "
-                f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
-                f"SET r.tension = {tension}, r.weight = {tension}, "
-                f"r.updated_tick = {tick}"
+        """Set RIVALS tension. Creates the edge if missing, else updates
+        the tension+weight fields. Logs the resulting mutation."""
+        if self.has_edge("RIVALS", source_eid, target_eid):
+            self.update_edge(
+                "RIVALS", source_eid, target_eid,
+                {"tension": tension, "weight": tension, "updated_tick": tick},
+                tick=tick, event_id=event_id,
             )
-            self._conn.execute(q)
         else:
-            q = (
-                f"MATCH (a:Entity), (b:Entity) "
-                f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
-                f"CREATE (a)-[:RIVALS {{tension: {tension}, weight: {tension}, "
-                f"immutable: false, created_tick: {tick}, "
-                f"updated_tick: {tick}}}]->(b)"
+            self.add_edge(
+                "RIVALS", source_eid, target_eid,
+                {"tension": tension, "weight": tension, "immutable": False,
+                 "created_tick": tick, "updated_tick": tick},
+                tick=tick, event_id=event_id,
             )
-            self._conn.execute(q)
 
     def bulk_update_tensions(
-        self, updates: list[tuple[int, int, float, bool]]
+        self,
+        updates: list[tuple[int, int, float, bool]],
+        tick: float = 0.0,
+        event_id: int | None = None,
     ) -> None:
-        """Batch-update many RIVALS.tension values in a single UNWIND query.
-
-        Each update is (source_eid, target_eid, new_tension, _unused).
-        The trailing bool is accepted for compatibility with callers that
-        also pass a trigger flag — it is ignored at the storage layer.
-        Immutable edges are not touched (the WHERE clause filters them).
-        """
+        """Batch-update RIVALS tensions. Logs one update-mutation per
+        (source, target) pair with old/new tension values."""
         if not updates:
             return
+
+        # Snapshot existing non-immutable RIVALS tensions once for log rows
+        old_map: dict[tuple[int, int], float] = {}
+        pre = self._conn.execute(
+            "MATCH (a:Entity)-[r:RIVALS]->(b:Entity) "
+            "WHERE r.immutable = false "
+            "RETURN a.eid, b.eid, r.tension"
+        )
+        while pre.has_next():
+            row = pre.get_next()
+            old_map[(int(row[0]), int(row[1]))] = float(row[2])
+
+        # Apply the batch update
         batch = [
             {"src": int(src), "tgt": int(tgt), "t": float(tension)}
             for src, tgt, tension, _ in updates
@@ -558,10 +662,28 @@ class GraphStore:
         q = (
             "UNWIND $batch AS row "
             "MATCH (a:Entity)-[r:RIVALS]->(b:Entity) "
-            "WHERE a.eid = row.src AND b.eid = row.tgt AND r.immutable = false "
+            "WHERE a.eid = row.src AND b.eid = row.tgt "
+            "AND r.immutable = false "
             "SET r.tension = row.t, r.weight = row.t"
         )
         self._conn.execute(q, {"batch": batch})
+
+        # Log one update-mutation per affected pair
+        log_rows = []
+        for src, tgt, tension, _ in updates:
+            old_tension = old_map.get((int(src), int(tgt)), 0.0)
+            log_rows.append({
+                "event_id": event_id,
+                "edge_type": "RIVALS",
+                "source_eid": int(src),
+                "target_eid": int(tgt),
+                "field": "tension",
+                "old_value": old_tension,
+                "new_value": float(tension),
+                "tick": tick,
+                "action": "update",
+            })
+        self.bulk_create_mutations(log_rows)
 
     def get_all_sanctioned_entities(self) -> list[int]:
         """Return DISTINCT target eids from all SANCTIONS edges."""
@@ -832,6 +954,183 @@ class GraphStore:
             "mechanism: row.mechanism}]->(c)",
             {"batch": batch},
         )
+
+    # ------------------------------------------------------------------
+    # Mutation log (Phase 4)
+    # ------------------------------------------------------------------
+
+    def _log_mutation(
+        self,
+        edge_type: str,
+        source_eid: int,
+        target_eid: int,
+        field: str,
+        old_value: float,
+        new_value: float,
+        tick: float,
+        action: str,
+        event_id: int | None,
+    ) -> None:
+        """Append one mutation log row. Thin wrapper around
+        bulk_create_mutations to keep call sites terse."""
+        self.bulk_create_mutations([{
+            "event_id": event_id,
+            "edge_type": edge_type,
+            "source_eid": source_eid,
+            "target_eid": target_eid,
+            "field": field,
+            "old_value": float(old_value),
+            "new_value": float(new_value),
+            "tick": float(tick),
+            "action": action,
+        }])
+
+    def _next_mutation_id(self) -> int:
+        """Return the next unused mutation_id. Lazy-initialized from DB."""
+        if not hasattr(self, "_mutation_id_counter"):
+            result = self._conn.execute(
+                "MATCH (m:Mutation) RETURN COALESCE(MAX(m.mutation_id), 0)"
+            )
+            max_id = result.get_next()[0]
+            self._mutation_id_counter = int(max_id)
+        self._mutation_id_counter += 1
+        return self._mutation_id_counter
+
+    def bulk_create_mutations(self, rows: list[dict]) -> None:
+        """Batch-insert Mutation nodes via UNWIND.
+
+        Each row must have: event_id (int | None), edge_type, source_eid,
+        target_eid, field, old_value, new_value, tick, action
+        ("create" | "update" | "dissolve").
+
+        event_id may be None for bootstrap mutations (CSV loading).
+        """
+        if not rows:
+            return
+        batch: list[dict] = []
+        for r in rows:
+            batch.append({
+                "mutation_id": self._next_mutation_id(),
+                "event_id": (None if r.get("event_id") is None
+                             else int(r["event_id"])),
+                "edge_type": r["edge_type"],
+                "source_eid": int(r["source_eid"]),
+                "target_eid": int(r["target_eid"]),
+                "field": r.get("field", ""),
+                "old_value": float(r.get("old_value", 0.0)),
+                "new_value": float(r.get("new_value", 0.0)),
+                "tick": float(r["tick"]),
+                "action": r["action"],
+            })
+        self._conn.execute(
+            "UNWIND $batch AS row "
+            "CREATE (:Mutation {"
+            "mutation_id: row.mutation_id, "
+            "event_id: CAST(row.event_id, 'INT64'), "
+            "edge_type: row.edge_type, "
+            "source_eid: row.source_eid, target_eid: row.target_eid, "
+            "field: row.field, "
+            "old_value: row.old_value, new_value: row.new_value, "
+            "tick: row.tick, action: row.action})",
+            {"batch": batch},
+        )
+
+    # ------------------------------------------------------------------
+    # Phase 4: Edge history query APIs
+    # ------------------------------------------------------------------
+
+    def edge_history(
+        self,
+        source_eid: int,
+        target_eid: int,
+        edge_type: str,
+    ) -> list[dict]:
+        """Return all mutations affecting (source_eid, target_eid, edge_type)
+        in chronological order.
+
+        Each entry is a dict with keys:
+            tick, field, old_value, new_value, action, event_id
+
+        event_id is None for bootstrap mutations (CSV loading, etc.)
+        """
+        result = self._conn.execute(
+            "MATCH (m:Mutation) "
+            "WHERE m.source_eid = $src AND m.target_eid = $tgt "
+            "AND m.edge_type = $et "
+            "RETURN m.tick, m.field, m.old_value, m.new_value, "
+            "m.action, m.event_id "
+            "ORDER BY m.tick ASC, m.mutation_id ASC",
+            {"src": int(source_eid), "tgt": int(target_eid),
+             "et": edge_type},
+        )
+        rows: list[dict] = []
+        while result.has_next():
+            r = result.get_next()
+            rows.append({
+                "tick": float(r[0]),
+                "field": r[1],
+                "old_value": float(r[2]) if r[2] is not None else 0.0,
+                "new_value": float(r[3]) if r[3] is not None else 0.0,
+                "action": r[4],
+                "event_id": int(r[5]) if r[5] is not None else None,
+            })
+        return rows
+
+    def explain_edge(
+        self,
+        source_eid: int,
+        target_eid: int,
+        edge_type: str,
+    ) -> list[dict]:
+        """Return the 'story of this edge': mutations joined with the
+        causing Event node. Only mutations with a non-null event_id
+        appear (bootstrap mutations without an event are excluded).
+
+        Each entry is a dict with keys:
+            tick, event_id, event_type, event_origin, field, new_value, action
+        """
+        result = self._conn.execute(
+            "MATCH (m:Mutation), (e:Event) "
+            "WHERE m.source_eid = $src AND m.target_eid = $tgt "
+            "AND m.edge_type = $et AND m.event_id = e.event_id "
+            "RETURN m.tick, m.event_id, e.event_type, e.origin, "
+            "m.field, m.new_value, m.action "
+            "ORDER BY m.tick ASC, m.mutation_id ASC",
+            {"src": int(source_eid), "tgt": int(target_eid),
+             "et": edge_type},
+        )
+        rows: list[dict] = []
+        while result.has_next():
+            r = result.get_next()
+            rows.append({
+                "tick": float(r[0]),
+                "event_id": int(r[1]),
+                "event_type": r[2],
+                "event_origin": r[3],
+                "field": r[4],
+                "new_value": float(r[5]) if r[5] is not None else 0.0,
+                "action": r[6],
+            })
+        return rows
+
+    # ------------------------------------------------------------------
+    # Phase 4 Task 4: TemporalGraphView factory
+    # ------------------------------------------------------------------
+
+    def state_at(self, tick: float, checkpoint_dir: str) -> "GraphStore":
+        """Return a fresh, self-cleaning GraphStore that reconstructs the
+        state of this graph at the given past tick.
+
+        Uses the nearest checkpoint <= tick (from `checkpoint_dir`) as a
+        starting point, then replays this graph's mutation log forward
+        from (checkpoint_tick, tick].
+
+        The returned GraphStore owns its own TemporaryDirectory, so cleanup
+        happens automatically on GC / process exit. Callers can also call
+        `.close()` explicitly for determinism.
+        """
+        from aisim.engine.temporal_view import build_temporal_view
+        return build_temporal_view(self, tick, checkpoint_dir)
 
     # ------------------------------------------------------------------
     # Phase 3 Task 2: cascade_query

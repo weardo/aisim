@@ -73,7 +73,10 @@ class GeopoliticsDomain:
 
         old_tension = graph.get_tension(target, source)
         new_tension = min(old_tension + tension_delta, 1.0)
-        graph.set_tension(target, source, new_tension, tick=event.time)
+        graph.set_tension(
+            target, source, new_tension,
+            tick=event.time, event_id=event.event_id,
+        )
         changes.append(StateChange(
             tick=event.time, entity_id=target,
             component="GraphStore", field="tension",
@@ -95,6 +98,7 @@ class GeopoliticsDomain:
                     "created_tick": event.time,
                     "updated_tick": event.time,
                 },
+                tick=event.time, event_id=event.event_id,
             )
 
         return changes
@@ -113,7 +117,10 @@ class GeopoliticsDomain:
         for rival in graph.get_rivals(source):
             old = graph.get_tension(rival, source)
             new_tension = min(old + 0.05, 1.0)
-            graph.set_tension(rival, source, new_tension, tick=event.time)
+            graph.set_tension(
+                rival, source, new_tension,
+                tick=event.time, event_id=event.event_id,
+            )
             if new_tension != old:
                 changes.append(StateChange(
                     tick=event.time, entity_id=rival,
@@ -154,7 +161,10 @@ class GeopoliticsDomain:
         for other_id, old in tensions.items():
             new_tension = min(old + 0.2, 1.0)
             if new_tension != old:
-                graph.set_tension(source, other_id, new_tension, tick=event.time)
+                graph.set_tension(
+                    source, other_id, new_tension,
+                    tick=event.time, event_id=event.event_id,
+                )
                 changes.append(StateChange(
                     tick=event.time, entity_id=source,
                     component="GraphStore", field="tension",

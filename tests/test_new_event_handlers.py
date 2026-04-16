@@ -48,7 +48,7 @@ def test_trade_war_reduces_volume():
     china = ws.create_entity(Economy(gdp=18e12, inflation=0.02, unemployment=0.05,
                                       trade_balance=0, debt_to_gdp=0.8))
 
-    graph = GraphStore(tempfile.mkdtemp(prefix="aisim_test_"))
+    graph = GraphStore.create_temp(prefix="aisim_test_")
     graph.add_entity(usa, "usa", "nation")
     graph.add_entity(china, "china", "nation")
     graph.add_edge("TRADES_WITH", usa, china, {

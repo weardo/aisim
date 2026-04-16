@@ -27,7 +27,7 @@ def setup():
         gdp=18e12, inflation=0.02, unemployment=0.03,
         trade_balance=600e9, debt_to_gdp=0.7,
     ))
-    graph = GraphStore(tempfile.mkdtemp(prefix="aisim_cons_test_"))
+    graph = GraphStore.create_temp(prefix="aisim_cons_test_")
     graph.add_entity(usa, "usa", "nation")
     graph.add_entity(russia, "russia", "nation")
     graph.add_entity(china, "china", "nation")
