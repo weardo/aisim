@@ -515,6 +515,30 @@ class GraphStore:
             )
             self._conn.execute(q)
 
+    def bulk_update_tensions(
+        self, updates: list[tuple[int, int, float, bool]]
+    ) -> None:
+        """Batch-update many RIVALS.tension values in a single UNWIND query.
+
+        Each update is (source_eid, target_eid, new_tension, _unused).
+        The trailing bool is accepted for compatibility with callers that
+        also pass a trigger flag — it is ignored at the storage layer.
+        Immutable edges are not touched (the WHERE clause filters them).
+        """
+        if not updates:
+            return
+        batch = [
+            {"src": int(src), "tgt": int(tgt), "t": float(tension)}
+            for src, tgt, tension, _ in updates
+        ]
+        q = (
+            "UNWIND $batch AS row "
+            "MATCH (a:Entity)-[r:RIVALS]->(b:Entity) "
+            "WHERE a.eid = row.src AND b.eid = row.tgt AND r.immutable = false "
+            "SET r.tension = row.t, r.weight = row.t"
+        )
+        self._conn.execute(q, {"batch": batch})
+
     def get_all_sanctioned_entities(self) -> list[int]:
         """Return DISTINCT target eids from all SANCTIONS edges."""
         result = self._conn.execute(

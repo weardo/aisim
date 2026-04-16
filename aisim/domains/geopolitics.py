@@ -169,61 +169,61 @@ class GeopoliticsDomain:
         graph: "GraphStore",
     ) -> list[StateChange]:
         changes: list[StateChange] = []
-        # Iterate nations via Economy component (every nation has one)
-        for eid, _ in world.get_entities_with(Economy):
-            # Read current RIVALS edges for this entity
-            rivals_edges = graph.get_edges_from(eid, "RIVALS")
-            if not rivals_edges:
-                # Still check historical grievance / deterrence — but with no edges
-                # there is nothing to decay
-                continue
 
+        # Bulk-load all non-immutable RIVALS tensions once (via GraphCache).
+        # get_all_tensions_map excludes immutable edges at the SQL level so we
+        # only see edges eligible for decay.
+        tensions_by_source = graph.get_all_tensions_map(include_immutable=False)
+        if not tensions_by_source:
+            return changes
+
+        decay = _TENSION_DECAY_RATE * dt
+
+        # Collect updates; apply them as a single UNWIND batch at the end
+        # instead of one set_tension call per edge.
+        batched_updates: list[tuple[int, int, float, bool]] = []
+
+        for eid, rivals in tensions_by_source.items():
             # Historical grievance floor
             hist = world.get_component(eid, HistoricalContext)
-            total_grievance = 0.0
-            if hist is not None:
-                total_grievance = sum(hist.grievances.values())
-            grievance_floor = total_grievance * 0.05
+            grievance_floor = sum(hist.grievances.values()) * 0.05 if hist is not None else 0.0
 
-            # Military deterrence
+            # Military deterrence bonus
             mil = world.get_component(eid, Military)
-            deterrence = 0.0
-            if mil is not None and mil.strength > 0.5:
-                deterrence = mil.strength * world.coefficients.deterrence_decay_bonus * dt
+            deterrence = (
+                mil.strength * world.coefficients.deterrence_decay_bonus * dt
+                if mil is not None and mil.strength > 0.5
+                else 0.0
+            )
 
-            decay = _TENSION_DECAY_RATE * dt
-
-            for edge in rivals_edges:
-                target_eid = edge["target_eid"]
-                old_tension = float(edge["tension"])
-                if edge.get("immutable") is True:
-                    # Immutable edges — never decay, never change
-                    continue
+            for target_eid, old_tension in rivals.items():
                 if old_tension <= 0:
                     continue
 
                 new_tension = max(old_tension - decay, 0.0)
-
-                # Deterrence decay bonus
                 if deterrence > 0:
                     new_tension = max(new_tension - deterrence, 0.0)
-
-                # Historical grievance floor (can't decay below this)
                 if new_tension < grievance_floor:
                     new_tension = grievance_floor
 
                 if new_tension != old_tension:
-                    graph.set_tension(eid, target_eid, new_tension)
-                    trigger = (
-                        "continuous:deterrence_decay" if deterrence > 0
-                        else "continuous:tension_decay"
+                    batched_updates.append(
+                        (eid, target_eid, new_tension, deterrence > 0)
                     )
                     changes.append(StateChange(
                         tick=0.0, entity_id=eid,
                         component="GraphStore", field="tension",
                         old_value=old_tension, new_value=new_tension,
-                        domain=self.name, trigger=trigger,
+                        domain=self.name,
+                        trigger=(
+                            "continuous:deterrence_decay" if deterrence > 0
+                            else "continuous:tension_decay"
+                        ),
                     ))
+
+        # Apply all tension updates in ONE bulk query instead of N set_tension calls
+        if batched_updates:
+            graph.bulk_update_tensions(batched_updates)
 
         return changes
 

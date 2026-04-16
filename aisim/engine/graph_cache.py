@@ -71,6 +71,13 @@ class GraphCache:
         self._store.set_tension(source_eid, target_eid, tension, tick)
         self._tensions = None  # invalidate cached tensions
 
+    def bulk_update_tensions(
+        self, updates: list[tuple[int, int, float, bool]]
+    ) -> None:
+        """Pass-through to the underlying store, then invalidate tension cache."""
+        self._store.bulk_update_tensions(updates)
+        self._tensions = None
+
     def add_edge(self, edge_type: str, source_eid: int, target_eid: int,
                  properties: dict) -> None:
         self._store.add_edge(edge_type, source_eid, target_eid, properties)
