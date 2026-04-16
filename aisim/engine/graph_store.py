@@ -33,6 +33,12 @@ class GraphStore:
             "PRIMARY KEY (eid))"
         )
         self._conn.execute(
+            "CREATE NODE TABLE IF NOT EXISTS Event("
+            "event_id INT64, event_type STRING, tick DOUBLE, severity STRING, "
+            "source_eid INT64, target_eid INT64, origin STRING, payload STRING, "
+            "PRIMARY KEY (event_id))"
+        )
+        self._conn.execute(
             "CREATE REL TABLE IF NOT EXISTS TRADES_WITH("
             "FROM Entity TO Entity, "
             "volume DOUBLE, tariff_rate DOUBLE, dependency_score DOUBLE, "
@@ -619,6 +625,105 @@ class GraphStore:
             row = result.get_next()
             grouped.setdefault(row[0], {})[row[1]] = float(row[2])
         return grouped
+
+    # ------------------------------------------------------------------
+    # Phase 2 Task 1: Event node CRUD
+    # ------------------------------------------------------------------
+
+    def _next_event_id(self) -> int:
+        """Return the next unused event_id. Called internally by create_event /
+        bulk_create_events. Cached after the first call.
+        """
+        if not hasattr(self, "_event_id_counter"):
+            result = self._conn.execute(
+                "MATCH (e:Event) RETURN COALESCE(MAX(e.event_id), 0)"
+            )
+            max_id = result.get_next()[0]
+            self._event_id_counter = int(max_id)
+        self._event_id_counter += 1
+        return self._event_id_counter
+
+    def create_event(
+        self,
+        event_type: str,
+        tick: float,
+        severity: str,
+        source_eid: int,
+        target_eid: int | None,
+        origin: str,
+        payload: str,
+    ) -> int:
+        """Create a single Event node. Returns the assigned event_id."""
+        eid = self._next_event_id()
+        tgt_literal = "NULL" if target_eid is None else str(int(target_eid))
+        payload_escaped = payload.replace("'", "\\'")
+        self._conn.execute(
+            f"CREATE (:Event {{event_id: {eid}, event_type: '{event_type}', "
+            f"tick: {float(tick)}, severity: '{severity}', "
+            f"source_eid: {int(source_eid)}, target_eid: {tgt_literal}, "
+            f"origin: '{origin}', payload: '{payload_escaped}'}})"
+        )
+        return eid
+
+    def bulk_create_events(self, rows: list[dict]) -> list[int]:
+        """Batch-create Event nodes via UNWIND.
+
+        Each row must have keys: event_type, tick, severity, source_eid,
+        target_eid (may be None), origin, payload.
+        Returns the list of assigned event_ids in the same order as rows.
+        """
+        if not rows:
+            return []
+        ids: list[int] = []
+        batch: list[dict] = []
+        for row in rows:
+            new_id = self._next_event_id()
+            ids.append(new_id)
+            batch.append({
+                "event_id": new_id,
+                "event_type": row["event_type"],
+                "tick": float(row["tick"]),
+                "severity": row.get("severity", ""),
+                "source_eid": int(row["source_eid"]),
+                "target_eid": (
+                    int(row["target_eid"])
+                    if row.get("target_eid") is not None else None
+                ),
+                "origin": row["origin"],
+                "payload": row.get("payload", ""),
+            })
+        self._conn.execute(
+            "UNWIND $batch AS row "
+            "CREATE (:Event {event_id: row.event_id, event_type: row.event_type, "
+            "tick: row.tick, severity: row.severity, "
+            "source_eid: row.source_eid, "
+            "target_eid: CAST(row.target_eid, 'INT64'), "
+            "origin: row.origin, payload: row.payload})",
+            {"batch": batch},
+        )
+        return ids
+
+    def get_event(self, event_id: int) -> dict | None:
+        """Return Event node as dict or None if missing."""
+        result = self._conn.execute(
+            "MATCH (e:Event) WHERE e.event_id = $eid "
+            "RETURN e.event_type, e.tick, e.severity, e.source_eid, "
+            "e.target_eid, e.origin, e.payload",
+            {"eid": int(event_id)},
+        )
+        if result.has_next():
+            row = result.get_next()
+            return {
+                "event_id": int(event_id),
+                "event_type": row[0],
+                "tick": float(row[1]),
+                "severity": row[2],
+                "source_eid": int(row[3]) if row[3] is not None else None,
+                "target_eid": int(row[4]) if row[4] is not None else None,
+                "origin": row[5],
+                "payload": row[6],
+            }
+        return None
 
     # ------------------------------------------------------------------
     # Task 6: Sync Verification

@@ -34,11 +34,12 @@ from aisim.domains.regulatory import RegulatoryDomain
 from aisim.domains.finance import FinanceDomain
 from aisim.domains.corporate import CorporateDomain
 from aisim.components.military import Military
-from aisim.engine.clock import SimulationClock
 from aisim.engine.ecs import EntityRegistry, WorldState
 from aisim.engine.event_bus import EventBus, SimEvent
+from aisim.engine.event_stream import EventStream
 from aisim.engine.graph_store import GraphStore
 from aisim.engine.propagation import TickProcessor
+from aisim.engine.scheduled_dispatcher import ScheduledEventDispatcher
 from aisim.output import CSVRecorder
 from aisim.scenario import Scenario
 
@@ -78,7 +79,8 @@ class World:
         self.state = WorldState()
         if coefficients is not None:
             self.state.coefficients = coefficients
-        self.clock = SimulationClock()
+        self.stream = EventStream()
+        self.dispatcher: ScheduledEventDispatcher | None = None  # set after domains
         self.bus = EventBus()
         # GraphStore is Kuzu-backed; each World gets an isolated DB file so
         # multiple worlds (e.g. sensitivity runs) can coexist.
@@ -107,6 +109,7 @@ class World:
             self.energy, self.climate, self.social, self.media, self.regulatory, self.finance,
             self.corporate,
         ]
+        self.dispatcher = ScheduledEventDispatcher(self.domains)
 
         self._recorder: CSVRecorder | None = None
         if output_path is not None:
@@ -117,13 +120,16 @@ class World:
         self.volatility = VolatilityTracker()
         self.quiet = False
 
+        self._event_persist_buffer: list[dict] = []
+        self._event_persist_flush_threshold: int = 50
+
         # Track which entity names are nations (not trade/alliance entities)
         self._nation_names: list[str] = []
 
         self._load_data()
         self._apply_overrides()
         self._schedule_events()
-        self._heartbeats_scheduled = False
+        self._register_recurring_events()
 
         self.processor = TickProcessor(
             world=self.state, graph=self.graph,
@@ -315,11 +321,9 @@ class World:
                 source=source_id, target=target_id,
                 payload=event_def.get("payload", {}),
                 caused_by=[],
+                origin="scenario",
             )
-            self.clock.schedule(
-                tick, priority=1,
-                callback=lambda t, e=event: self._handle_scheduled_event(e),
-            )
+            self.stream.enqueue(event)
 
         # Load events from event database if specified
         if self.scenario.event_database and os.path.isdir(self.scenario.event_database):
@@ -351,132 +355,40 @@ class World:
                     source=source_id, target=target_id,
                     payload=event_def.get("payload", {}),
                     caused_by=[],
+                    origin="gdelt",
                 )
-                self.clock.schedule(
-                    event.time, priority=event.priority,
-                    callback=lambda t, e=event: self._handle_scheduled_event(e),
-                )
+                self.stream.enqueue(event)
 
-    def _schedule_heartbeats(self) -> None:
-        duration = self.scenario.duration_ticks
+    def _register_recurring_events(self) -> None:
+        """Register all domain heartbeats as recurring events on the stream.
 
-        # Economics: daily heartbeat
-        for day in range(1, duration + 1):
-            self.clock.schedule(
-                float(day), priority=2,
-                callback=lambda t, d=day: self._handle_heartbeat(
-                    self.economics, t, dt=1.0),
+        Each domain's update_continuous is represented by a specific
+        event_type. ScheduledEventDispatcher routes those events to the
+        right domain with the right dt. Keep in sync with SCHEDULED_ROUTES
+        in aisim/engine/scheduled_dispatcher.py.
+        """
+        # (event_type, start_tick, interval)
+        schedule: list[tuple[str, float, float]] = [
+            ("economic_daily_update",      1.0,  1.0),
+            ("geopolitical_weekly_review", 7.0,  7.0),
+            ("military_weekly_assessment", 7.0,  7.0),
+            ("demographic_monthly_report", 30.0, 30.0),
+            ("technology_monthly_review",  15.0, 30.0),  # offset by 15 days
+            ("energy_weekly_update",       3.0,  7.0),   # offset by 3
+            ("climate_quarterly_update",   90.0, 90.0),
+            ("social_biweekly_pulse",      14.0, 14.0),
+            ("media_biweekly_cycle",       14.0, 14.0),
+            ("regulatory_monthly_review",  30.0, 30.0),
+            ("finance_weekly_update",      7.0,  7.0),
+            ("corporate_monthly_report",   30.0, 30.0),
+        ]
+        for event_type, start, interval in schedule:
+            self.stream.schedule_recurring(
+                event_type=event_type,
+                source_eid=0,
+                interval_ticks=interval,
+                start_tick=start,
             )
-
-        # Geopolitics: weekly heartbeat (every 7 days)
-        day = 7
-        while day <= duration:
-            self.clock.schedule(
-                float(day), priority=2,
-                callback=lambda t, d=day: self._handle_heartbeat(
-                    self.geopolitics, t, dt=7.0),
-            )
-            day += 7
-
-        # Military: weekly heartbeat (every 7 days)
-        day = 7
-        while day <= duration:
-            self.clock.schedule(
-                float(day), priority=2,
-                callback=lambda t, d=day: self._handle_heartbeat(
-                    self.military, t, dt=7.0),
-            )
-            day += 7
-
-        # Demographics: monthly heartbeat (every 30 days)
-        day = 30
-        while day <= duration:
-            self.clock.schedule(
-                float(day), priority=2,
-                callback=lambda t, d=day: self._handle_heartbeat(
-                    self.demographics, t, dt=30.0),
-            )
-            day += 30
-
-        # Technology: monthly heartbeat (every 30 days, offset by 15 days to spread load)
-        day = 15
-        while day <= duration:
-            self.clock.schedule(
-                float(day), priority=2,
-                callback=lambda t, d=day: self._handle_heartbeat(
-                    self.technology, t, dt=30.0),
-            )
-            day += 30
-
-        # Energy: weekly heartbeat (every 7 days, offset by 3)
-        day = 3
-        while day <= duration:
-            self.clock.schedule(
-                float(day), priority=2,
-                callback=lambda t, d=day: self._handle_heartbeat(
-                    self.energy, t, dt=7.0),
-            )
-            day += 7
-
-        # Climate: seasonal heartbeat (every 90 days)
-        day = 90
-        while day <= duration:
-            self.clock.schedule(
-                float(day), priority=2,
-                callback=lambda t, d=day: self._handle_heartbeat(
-                    self.climate, t, dt=90.0),
-            )
-            day += 90
-
-        # Social: biweekly heartbeat (every 14 days, offset by 5)
-        day = 5
-        while day <= duration:
-            self.clock.schedule(
-                float(day), priority=2,
-                callback=lambda t, d=day: self._handle_heartbeat(
-                    self.social, t, dt=14.0),
-            )
-            day += 14
-
-        # Media: biweekly heartbeat (every 14 days, offset by 12)
-        day = 12
-        while day <= duration:
-            self.clock.schedule(
-                float(day), priority=2,
-                callback=lambda t, d=day: self._handle_heartbeat(
-                    self.media, t, dt=14.0),
-            )
-            day += 14
-
-        # Regulatory: monthly heartbeat (every 30 days, offset by 20)
-        day = 20
-        while day <= duration:
-            self.clock.schedule(
-                float(day), priority=2,
-                callback=lambda t, d=day: self._handle_heartbeat(
-                    self.regulatory, t, dt=30.0),
-            )
-            day += 30
-
-        # Finance: weekly heartbeat (every 7 days, offset by 5)
-        day = 5
-        while day <= duration:
-            self.clock.schedule(
-                float(day), priority=2,
-                callback=lambda t, d=day: self._handle_heartbeat(
-                    self.finance, t, dt=7.0),
-            )
-            day += 7
-
-        # Corporate: monthly heartbeat (every 30 days, offset by 25)
-        day = 25
-        while day <= duration:
-            self.clock.schedule(
-                float(day), priority=2,
-                callback=lambda t, d=day: self._handle_heartbeat(
-                    self.corporate, t, dt=30.0),
-            )
-            day += 30
 
     def _record_analysis(self, changes, current_time: float) -> None:
         self.provenance.record_many(changes)
@@ -485,25 +397,6 @@ class World:
                 self.anomaly_detector.record_delta(c.entity_id, c.field, c.new_value - c.old_value)
                 self.volatility.record_change(c.entity_id, current_time)
         self.volatility.update(current_time)
-
-    def _handle_scheduled_event(self, event: SimEvent) -> None:
-        changes = self.processor.process_tick(event, current_time=event.time)
-        if self._recorder is not None:
-            self._recorder.record_many(changes)
-        self._record_analysis(changes, event.time)
-        if not self.quiet:
-            self._print_changes(event.time, changes, event=event)
-
-    def _handle_heartbeat(self, domain, current_time: float, dt: float) -> None:
-        last = self.processor.last_solved_at(domain.name)
-        if last is not None and last >= current_time:
-            return
-        changes = self.processor.process_heartbeat(domain, current_time, dt)
-        if self._recorder is not None:
-            self._recorder.record_many(changes)
-        self._record_analysis(changes, current_time)
-        if changes and not self.quiet:
-            self._print_changes(current_time, changes)
 
     def _print_changes(self, time: float, changes, event: SimEvent | None = None) -> None:
         if event:
@@ -535,23 +428,88 @@ class World:
                       f"{c.old_value} -> {c.new_value} [{c.trigger}]")
 
     def run(self) -> None:
-        if not self._heartbeats_scheduled:
-            self._schedule_heartbeats()
-            self._heartbeats_scheduled = True
-        self.clock.advance_to(float(self.scenario.duration_ticks))
+        self.run_to(float(self.scenario.duration_ticks))
         if self._recorder is not None:
             self._recorder.close()
 
-    def run_to(self, tick: float) -> None:
-        """Run simulation up to a specific tick (for mid-point calibration).
+    def run_to(self, until_tick: float) -> None:
+        """Drain the event stream up to and including ``until_tick``.
 
-        Can be called multiple times with increasing ticks.
-        Do not mix with run() — they are mutually exclusive.
+        Pulls events from ``self.stream`` and dispatches each via
+        ``processor.process_event``. Triggered (threshold) events collected
+        by the processor are drained but not re-enqueued onto the stream —
+        matching Phase 1 behavior where threshold events were published to
+        the bus (which has no subscribers today) rather than replayed as
+        discrete events. See comment below.
+
+        Every processed event is buffered for batched Kuzu Event-node
+        persistence. Buffer flushes when it reaches the threshold or at
+        the end of the run.
         """
-        if not self._heartbeats_scheduled:
-            self._schedule_heartbeats()
-            self._heartbeats_scheduled = True
-        self.clock.advance_to(tick)
+        from aisim.engine.graph_cache import GraphCache
+
+        while self.stream.peek() <= until_tick:
+            event = self.stream.next()
+            if event is None:
+                break
+
+            # Buffer for batched Kuzu Event-node persistence.
+            self._event_persist_buffer.append({
+                "event_type": event.event_type,
+                "tick": float(event.time),
+                "severity": str(event.payload.get("severity", "")),
+                "source_eid": int(event.source) if event.source else 0,
+                "target_eid": event.target,
+                "origin": event.origin,
+                "payload": self._serialize_payload(event.payload),
+            })
+            if len(self._event_persist_buffer) >= self._event_persist_flush_threshold:
+                self._flush_event_buffer()
+
+            graph_view = GraphCache(self.graph)
+            changes = self.processor.process_event(
+                event=event,
+                graph_view=graph_view,
+                dispatcher=self.dispatcher,
+                current_time=event.time,
+            )
+
+            if self._recorder is not None:
+                self._recorder.record_many(changes)
+            self._record_analysis(changes, current_time=event.time)
+
+            if not self.quiet:
+                # Only print with event context for non-scheduled events; for
+                # scheduled events only print if changes are interesting.
+                if event.origin == "scheduled":
+                    if changes:
+                        self._print_changes(event.time, changes)
+                else:
+                    self._print_changes(event.time, changes, event=event)
+
+            # Triggered (threshold) events are published to self.bus inside
+            # process_event → publish calls; do not re-enqueue them onto the
+            # stream. This matches the Phase 1 behavior where threshold
+            # events only reached bus subscribers (currently none), avoiding
+            # runaway cascades that would otherwise explode the event queue.
+            self.processor.take_pending_triggered()
+
+        # Flush remaining buffered events at loop end.
+        self._flush_event_buffer()
+
+    def _flush_event_buffer(self) -> None:
+        if not self._event_persist_buffer:
+            return
+        self.graph.bulk_create_events(self._event_persist_buffer)
+        self._event_persist_buffer = []
+
+    @staticmethod
+    def _serialize_payload(payload: dict) -> str:
+        import json
+        try:
+            return json.dumps(payload, default=str)
+        except Exception:
+            return "{}"
 
     def cleanup(self) -> None:
         """Clean up resources. Call after extracting results from calibration runs."""

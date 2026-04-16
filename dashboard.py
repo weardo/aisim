@@ -116,7 +116,7 @@ def run_simulation_cached(scenario_path, ticks):
 
     snapshot(0.0)
     for day in range(1, ticks + 1):
-        world.clock.advance_to(float(day))
+        world.run_to(float(day))
         snapshot(float(day))
 
     return time_points, dict(series), list(nation_ids.keys())

@@ -91,19 +91,18 @@ def run_and_capture(scenario_path: str, ticks: int = 365,
     # Capture at day 0
     snapshot(0.0)
 
-    # Hook into the clock — capture state every N days
+    # Capture state every N days by advancing the event stream
     capture_interval = max(1, ticks // 100)  # ~100 data points
-    original_advance = world.clock.advance_to
 
     day = capture_interval
     while day <= ticks:
-        original_advance(float(day))
+        world.run_to(float(day))
         snapshot(float(day))
         day += capture_interval
 
     # Final capture
     if time_points[-1] < ticks:
-        original_advance(float(ticks))
+        world.run_to(float(ticks))
         snapshot(float(ticks))
 
     return {

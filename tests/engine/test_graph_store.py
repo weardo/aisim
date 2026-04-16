@@ -416,3 +416,57 @@ def test_verify_sync_detects_missing_kuzu_node(store):
 
     with pytest.raises(AssertionError, match="china"):
         store.verify_sync(world, reg)
+
+
+# ------------------------------------------------------------------
+# Phase 2 Task 1: Event node schema + CRUD
+# ------------------------------------------------------------------
+
+
+def test_event_node_schema_created(store):
+    """Event node table exists after init."""
+    tables = store.list_tables()
+    assert "Event" in tables
+
+
+def test_create_event(store):
+    """Create an Event node, read it back."""
+    eid = store.create_event(
+        event_type="tariff_imposed",
+        tick=30.0,
+        severity="heavy",
+        source_eid=1, target_eid=2,
+        origin="scenario",
+        payload='{"sector": "tech"}',
+    )
+    assert isinstance(eid, int)
+    event = store.get_event(eid)
+    assert event["event_type"] == "tariff_imposed"
+    assert event["tick"] == 30.0
+    assert event["origin"] == "scenario"
+    assert event["source_eid"] == 1
+
+
+def test_bulk_create_events(store):
+    """Bulk-insert many Event nodes in a single UNWIND query."""
+    rows = [
+        {"event_type": f"evt_{i}", "tick": float(i), "severity": "light",
+         "source_eid": 1, "target_eid": None, "origin": "scheduled",
+         "payload": "{}"}
+        for i in range(100)
+    ]
+    ids = store.bulk_create_events(rows)
+    assert len(ids) == 100
+    # Verify via count
+    result = store._conn.execute("MATCH (e:Event) RETURN COUNT(*)")
+    assert result.get_next()[0] == 100
+
+
+def test_create_event_nullable_target(store):
+    """target_eid can be None (global events)."""
+    eid = store.create_event(
+        event_type="pandemic", tick=0.0, severity="heavy",
+        source_eid=1, target_eid=None, origin="scenario", payload="{}",
+    )
+    event = store.get_event(eid)
+    assert event["target_eid"] is None

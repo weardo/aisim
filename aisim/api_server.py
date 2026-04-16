@@ -104,10 +104,10 @@ def _run_simulation(scenario: str, ticks: int):
     snapshot(0.0)
     interval = max(1, ticks // 200)
     for day in range(interval, ticks + 1, interval):
-        world.clock.advance_to(float(day))
+        world.run_to(float(day))
         snapshot(float(day))
     if time_points[-1] < ticks:
-        world.clock.advance_to(float(ticks))
+        world.run_to(float(ticks))
         snapshot(float(ticks))
 
     return {

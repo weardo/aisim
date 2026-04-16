@@ -25,7 +25,7 @@ def test_replay_loads_events_from_database():
     world.quiet = True
     # Events should be scheduled from the event database
     # The clock should have events beyond the scenario's own events list
-    assert world.clock.peek() < float("inf")  # events are scheduled
+    assert world.stream.peek() < float("inf")  # events are scheduled
 
 
 def test_run_to_works():
