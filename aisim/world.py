@@ -139,12 +139,20 @@ class World:
             except Exception:
                 return "?"
 
+        # min_weight=1e-10 because TRADES_WITH edges carry weight =
+        # dependency_score / 3650 (daily attenuation of yearly impact),
+        # which makes real weights O(1e-7). The default spec-value of
+        # 0.05 would filter out every trade edge. edge_type_filter in
+        # ConsequenceEngine already prevents ALLIED_WITH explosion, so
+        # we don't need min_weight as a structural-explosion guard.
+        # max_depth=3 keeps path count bounded on the real graph
+        # (~3,400 paths from russia at depth 3 on a baseline scenario).
         self.consequence_engine = ConsequenceEngine(
             domains=self.domains,
             entity_name_lookup=_name_of,
-            max_depth=5,
-            min_weight=0.05,
-            confidence_floor=0.01,
+            max_depth=3,
+            min_weight=1e-10,
+            confidence_floor=0.0,
         )
 
         self.processor = TickProcessor(
