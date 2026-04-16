@@ -13,6 +13,9 @@ class SimEvent:
     target: int | None
     payload: dict[str, Any]
     caused_by: list[str] = field(default_factory=list)
+    origin: str = "scenario"  # scenario | scheduled | gdelt | cascade | threshold | hypothetical
+    chain_depth: int = 0  # depth in event->triggers->event chains
+    event_id: int | None = None  # assigned when persisted to Kuzu
 
 
 @dataclass
