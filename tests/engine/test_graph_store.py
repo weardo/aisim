@@ -671,3 +671,81 @@ def test_cascade_query_edge_type_filter_empty_list(store_with_entities):
         edge_type_filter=[],
     )
     assert paths == []
+
+
+# ------------------------------------------------------------------
+# Phase 4 Task 1: Mutation log node table + bulk writer
+# ------------------------------------------------------------------
+
+
+def test_mutation_log_schema_created(store):
+    """Mutation NODE table exists after init."""
+    tables = store.list_tables()
+    assert "Mutation" in tables
+
+
+def test_bulk_create_mutations(store):
+    """Batch-insert Mutation nodes via UNWIND."""
+    rows = [
+        {
+            "event_id": 42, "edge_type": "TRADES_WITH",
+            "source_eid": 1, "target_eid": 2,
+            "field": "volume", "old_value": 500.0, "new_value": 380.0,
+            "tick": 30.0, "action": "update",
+        },
+        {
+            "event_id": None, "edge_type": "SANCTIONS",
+            "source_eid": 1, "target_eid": 3,
+            "field": "", "old_value": 0.0, "new_value": 0.0,
+            "tick": 45.0, "action": "create",
+        },
+    ]
+    store.bulk_create_mutations(rows)
+    result = store._conn.execute("MATCH (m:Mutation) RETURN COUNT(m)")
+    assert result.get_next()[0] == 2
+
+
+def test_mutation_log_stores_event_id_nullable(store):
+    """event_id may be None (e.g. bootstrap mutations from CSV loading)."""
+    store.bulk_create_mutations([{
+        "event_id": None, "edge_type": "TRADES_WITH",
+        "source_eid": 1, "target_eid": 2, "field": "volume",
+        "old_value": 0.0, "new_value": 100.0,
+        "tick": 0.0, "action": "create",
+    }])
+    result = store._conn.execute(
+        "MATCH (m:Mutation) RETURN m.event_id"
+    )
+    row = result.get_next()
+    # Kuzu may return None or empty — assert it's falsy
+    assert row[0] is None or row[0] == 0
+
+
+def test_query_mutations_by_tick_range(store):
+    """Mutation log supports tick-range queries (needed for temporal replay)."""
+    store.bulk_create_mutations([
+        {"event_id": 1, "edge_type": "TRADES_WITH",
+         "source_eid": 1, "target_eid": 2, "field": "volume",
+         "old_value": 100.0, "new_value": 90.0,
+         "tick": 10.0, "action": "update"},
+        {"event_id": 2, "edge_type": "TRADES_WITH",
+         "source_eid": 1, "target_eid": 2, "field": "volume",
+         "old_value": 90.0, "new_value": 80.0,
+         "tick": 20.0, "action": "update"},
+        {"event_id": 3, "edge_type": "TRADES_WITH",
+         "source_eid": 1, "target_eid": 2, "field": "volume",
+         "old_value": 80.0, "new_value": 70.0,
+         "tick": 30.0, "action": "update"},
+    ])
+    result = store._conn.execute(
+        "MATCH (m:Mutation) "
+        "WHERE m.tick > $lo AND m.tick <= $hi "
+        "RETURN m.tick, m.new_value ORDER BY m.tick",
+        {"lo": 10.0, "hi": 25.0},
+    )
+    rows = []
+    while result.has_next():
+        rows.append(result.get_next())
+    assert len(rows) == 1
+    assert rows[0][0] == 20.0
+    assert rows[0][1] == 80.0

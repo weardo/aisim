@@ -105,6 +105,18 @@ class GraphStore:
             "FROM Event TO Event, "
             "delay_ticks DOUBLE, probability DOUBLE, mechanism STRING)"
         )
+        # Mutation log — every structural edge create/update/dissolve.
+        # Not a relationship: it's a log row, stored as a node table with
+        # an auto-increment id. Stored in the same Kuzu DB so temporal
+        # reconstruction is a single connection.
+        self._conn.execute(
+            "CREATE NODE TABLE IF NOT EXISTS Mutation("
+            "mutation_id INT64, event_id INT64, "
+            "edge_type STRING, source_eid INT64, target_eid INT64, "
+            "field STRING, old_value DOUBLE, new_value DOUBLE, "
+            "tick DOUBLE, action STRING, "
+            "PRIMARY KEY (mutation_id))"
+        )
 
     def list_tables(self) -> list[str]:
         result = self._conn.execute("CALL show_tables() RETURN name")
@@ -830,6 +842,60 @@ class GraphStore:
             "CREATE (p)-[:TRIGGERS {"
             "delay_ticks: row.delay_ticks, probability: row.probability, "
             "mechanism: row.mechanism}]->(c)",
+            {"batch": batch},
+        )
+
+    # ------------------------------------------------------------------
+    # Mutation log (Phase 4)
+    # ------------------------------------------------------------------
+
+    def _next_mutation_id(self) -> int:
+        """Return the next unused mutation_id. Lazy-initialized from DB."""
+        if not hasattr(self, "_mutation_id_counter"):
+            result = self._conn.execute(
+                "MATCH (m:Mutation) RETURN COALESCE(MAX(m.mutation_id), 0)"
+            )
+            max_id = result.get_next()[0]
+            self._mutation_id_counter = int(max_id)
+        self._mutation_id_counter += 1
+        return self._mutation_id_counter
+
+    def bulk_create_mutations(self, rows: list[dict]) -> None:
+        """Batch-insert Mutation nodes via UNWIND.
+
+        Each row must have: event_id (int | None), edge_type, source_eid,
+        target_eid, field, old_value, new_value, tick, action
+        ("create" | "update" | "dissolve").
+
+        event_id may be None for bootstrap mutations (CSV loading).
+        """
+        if not rows:
+            return
+        batch: list[dict] = []
+        for r in rows:
+            batch.append({
+                "mutation_id": self._next_mutation_id(),
+                "event_id": (None if r.get("event_id") is None
+                             else int(r["event_id"])),
+                "edge_type": r["edge_type"],
+                "source_eid": int(r["source_eid"]),
+                "target_eid": int(r["target_eid"]),
+                "field": r.get("field", ""),
+                "old_value": float(r.get("old_value", 0.0)),
+                "new_value": float(r.get("new_value", 0.0)),
+                "tick": float(r["tick"]),
+                "action": r["action"],
+            })
+        self._conn.execute(
+            "UNWIND $batch AS row "
+            "CREATE (:Mutation {"
+            "mutation_id: row.mutation_id, "
+            "event_id: CAST(row.event_id, 'INT64'), "
+            "edge_type: row.edge_type, "
+            "source_eid: row.source_eid, target_eid: row.target_eid, "
+            "field: row.field, "
+            "old_value: row.old_value, new_value: row.new_value, "
+            "tick: row.tick, action: row.action})",
             {"batch": batch},
         )
 
