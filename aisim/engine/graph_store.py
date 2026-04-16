@@ -1036,6 +1036,84 @@ class GraphStore:
         )
 
     # ------------------------------------------------------------------
+    # Phase 4: Edge history query APIs
+    # ------------------------------------------------------------------
+
+    def edge_history(
+        self,
+        source_eid: int,
+        target_eid: int,
+        edge_type: str,
+    ) -> list[dict]:
+        """Return all mutations affecting (source_eid, target_eid, edge_type)
+        in chronological order.
+
+        Each entry is a dict with keys:
+            tick, field, old_value, new_value, action, event_id
+
+        event_id is None for bootstrap mutations (CSV loading, etc.)
+        """
+        result = self._conn.execute(
+            "MATCH (m:Mutation) "
+            "WHERE m.source_eid = $src AND m.target_eid = $tgt "
+            "AND m.edge_type = $et "
+            "RETURN m.tick, m.field, m.old_value, m.new_value, "
+            "m.action, m.event_id "
+            "ORDER BY m.tick ASC, m.mutation_id ASC",
+            {"src": int(source_eid), "tgt": int(target_eid),
+             "et": edge_type},
+        )
+        rows: list[dict] = []
+        while result.has_next():
+            r = result.get_next()
+            rows.append({
+                "tick": float(r[0]),
+                "field": r[1],
+                "old_value": float(r[2]) if r[2] is not None else 0.0,
+                "new_value": float(r[3]) if r[3] is not None else 0.0,
+                "action": r[4],
+                "event_id": int(r[5]) if r[5] is not None else None,
+            })
+        return rows
+
+    def explain_edge(
+        self,
+        source_eid: int,
+        target_eid: int,
+        edge_type: str,
+    ) -> list[dict]:
+        """Return the 'story of this edge': mutations joined with the
+        causing Event node. Only mutations with a non-null event_id
+        appear (bootstrap mutations without an event are excluded).
+
+        Each entry is a dict with keys:
+            tick, event_id, event_type, event_origin, field, new_value, action
+        """
+        result = self._conn.execute(
+            "MATCH (m:Mutation), (e:Event) "
+            "WHERE m.source_eid = $src AND m.target_eid = $tgt "
+            "AND m.edge_type = $et AND m.event_id = e.event_id "
+            "RETURN m.tick, m.event_id, e.event_type, e.origin, "
+            "m.field, m.new_value, m.action "
+            "ORDER BY m.tick ASC, m.mutation_id ASC",
+            {"src": int(source_eid), "tgt": int(target_eid),
+             "et": edge_type},
+        )
+        rows: list[dict] = []
+        while result.has_next():
+            r = result.get_next()
+            rows.append({
+                "tick": float(r[0]),
+                "event_id": int(r[1]),
+                "event_type": r[2],
+                "event_origin": r[3],
+                "field": r[4],
+                "new_value": float(r[5]) if r[5] is not None else 0.0,
+                "action": r[6],
+            })
+        return rows
+
+    # ------------------------------------------------------------------
     # Phase 3 Task 2: cascade_query
     # ------------------------------------------------------------------
 

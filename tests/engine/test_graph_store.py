@@ -877,3 +877,59 @@ def test_bulk_update_tensions_logs_updates(store_with_entities):
         "RETURN COUNT(m)"
     )
     assert result.get_next()[0] == 2
+
+
+def test_edge_history_returns_mutations_chronologically(store_with_entities):
+    """edge_history returns all mutations touching (source, target, type)
+    sorted by tick ascending."""
+    s = store_with_entities
+    s.add_edge("TRADES_WITH", 1, 2, {
+        "volume": 500.0, "tariff_rate": 0.0, "dependency_score": 0.3,
+        "weight": 0.3, "transfer_fn": "linear_dampened",
+        "sectors": "", "created_tick": 0.0, "updated_tick": 0.0,
+    }, tick=0.0)
+    s.update_edge("TRADES_WITH", 1, 2, {"volume": 380.0, "updated_tick": 30.0},
+                  tick=30.0, event_id=1)
+    s.update_edge("TRADES_WITH", 1, 2, {"volume": 200.0, "updated_tick": 60.0},
+                  tick=60.0, event_id=2)
+
+    history = s.edge_history(1, 2, "TRADES_WITH")
+    ticks = [h["tick"] for h in history]
+    assert ticks == sorted(ticks)
+    updates = [h for h in history
+               if h["action"] == "update" and h["field"] == "volume"]
+    assert len(updates) == 2
+    assert updates[0]["old_value"] == 500.0
+    assert updates[0]["new_value"] == 380.0
+    assert updates[1]["old_value"] == 380.0
+    assert updates[1]["new_value"] == 200.0
+
+
+def test_explain_edge_joins_mutations_with_events(store_with_entities):
+    """explain_edge joins mutation log with Event nodes via event_id."""
+    s = store_with_entities
+    ev_id = s.create_event(
+        event_type="sanction_imposed", tick=30.0, severity="heavy",
+        source_eid=1, target_eid=2, origin="scenario", payload="{}",
+    )
+    s.add_edge("TRADES_WITH", 1, 2, {
+        "volume": 500.0, "tariff_rate": 0.0, "dependency_score": 0.3,
+        "weight": 0.3, "transfer_fn": "linear_dampened",
+        "sectors": "", "created_tick": 0.0, "updated_tick": 0.0,
+    }, tick=0.0)
+    s.update_edge("TRADES_WITH", 1, 2,
+                  {"volume": 380.0, "updated_tick": 30.0},
+                  tick=30.0, event_id=ev_id)
+
+    story = s.explain_edge(1, 2, "TRADES_WITH")
+    linked = [entry for entry in story if entry["event_id"] == ev_id]
+    assert len(linked) >= 1
+    entry = linked[0]
+    assert entry["event_type"] == "sanction_imposed"
+    assert entry["event_origin"] == "scenario"
+    assert entry["tick"] == 30.0
+
+
+def test_edge_history_empty_when_no_mutations(store_with_entities):
+    """edge_history returns [] for an edge that was never mutated."""
+    assert store_with_entities.edge_history(1, 2, "TRADES_WITH") == []
