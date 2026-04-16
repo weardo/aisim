@@ -1,6 +1,11 @@
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent
-from aisim.engine.graph import DependencyGraph
+import tempfile
+from aisim.engine.graph_store import GraphStore
+
+
+def _make_graph() -> GraphStore:
+    return GraphStore(tempfile.mkdtemp(prefix="aisim_test_graph_"))
 from aisim.components.economy import Economy
 from aisim.components.military import Military
 from aisim.components.demographics import Demographics
@@ -43,7 +48,7 @@ def test_demographics_properties():
 def test_population_grows():
     ws, usa, nigeria, _ = _make_world()
     d = DemographicsDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     old_pop = ws.get_component(usa, Demographics).population
     d.update_continuous(ws, dt=30.0, graph=graph)
     new_pop = ws.get_component(usa, Demographics).population
@@ -53,7 +58,7 @@ def test_population_grows():
 def test_population_loss_during_war():
     ws, _, _, warzone = _make_world()
     d = DemographicsDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     old_pop = ws.get_component(warzone, Demographics).population
     d.update_continuous(ws, dt=30.0, graph=graph)
     new_pop = ws.get_component(warzone, Demographics).population
@@ -67,7 +72,7 @@ def test_population_loss_during_war():
 def test_urbanization_increases_for_developing():
     ws, _, nigeria, _ = _make_world()
     d = DemographicsDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     old_urb = ws.get_component(nigeria, Demographics).urbanization
     d.update_continuous(ws, dt=30.0, graph=graph)
     new_urb = ws.get_component(nigeria, Demographics).urbanization
@@ -77,7 +82,7 @@ def test_urbanization_increases_for_developing():
 def test_urbanization_stable_for_developed():
     ws, usa, _, _ = _make_world()
     d = DemographicsDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     old_urb = ws.get_component(usa, Demographics).urbanization
     d.update_continuous(ws, dt=30.0, graph=graph)
     new_urb = ws.get_component(usa, Demographics).urbanization

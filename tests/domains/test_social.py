@@ -1,6 +1,11 @@
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent
-from aisim.engine.graph import DependencyGraph
+import tempfile
+from aisim.engine.graph_store import GraphStore
+
+
+def _make_graph() -> GraphStore:
+    return GraphStore(tempfile.mkdtemp(prefix="aisim_test_graph_"))
 from aisim.components.economy import Economy
 from aisim.components.military import Military
 from aisim.components.social import Social
@@ -43,7 +48,7 @@ def test_social_properties():
 def test_unrest_from_unemployment():
     ws, _, unstable = _make_world()
     d = SocialDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     social = ws.get_component(unstable, Social)
     old_unrest = social.unrest_level
     d.update_continuous(ws, dt=30.0, graph=graph)
@@ -56,7 +61,7 @@ def test_unrest_from_unemployment():
 def test_stability_erosion():
     ws, _, unstable = _make_world()
     d = SocialDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     old_stability = ws.get_component(unstable, Social).stability_index
     d.update_continuous(ws, dt=30.0, graph=graph)
     new_stability = ws.get_component(unstable, Social).stability_index

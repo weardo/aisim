@@ -1,0 +1,638 @@
+from __future__ import annotations
+
+import os
+
+import kuzu
+
+
+class GraphStore:
+    """Kuzu-backed graph store for entity relationships.
+
+    Replaces NetworkX DependencyGraph. All entity relationships live here
+    as typed edges. Entity attributes remain in Esper ECS.
+
+    Args:
+        db_path: Path for the Kuzu database file. If an existing directory is
+            provided, the database file is created as ``graph.db`` inside it.
+    """
+
+    def __init__(self, db_path: str) -> None:
+        # Kuzu requires a file path, not a directory path.
+        # When callers pass a directory (e.g. from tempfile.mkdtemp), create
+        # the database file inside that directory.
+        if os.path.isdir(db_path):
+            db_path = os.path.join(db_path, "graph.db")
+        self._db = kuzu.Database(db_path)
+        self._conn = kuzu.Connection(self._db)
+        self._init_schema()
+
+    def _init_schema(self) -> None:
+        self._conn.execute(
+            "CREATE NODE TABLE IF NOT EXISTS Entity("
+            "eid INT64, name STRING, entity_type STRING, "
+            "PRIMARY KEY (eid))"
+        )
+        self._conn.execute(
+            "CREATE REL TABLE IF NOT EXISTS TRADES_WITH("
+            "FROM Entity TO Entity, "
+            "volume DOUBLE, tariff_rate DOUBLE, dependency_score DOUBLE, "
+            "weight DOUBLE, transfer_fn STRING, sectors STRING, "
+            "created_tick DOUBLE, updated_tick DOUBLE)"
+        )
+        self._conn.execute(
+            "CREATE REL TABLE IF NOT EXISTS ALLIED_WITH("
+            "FROM Entity TO Entity, "
+            "alliance_type STRING, strength DOUBLE, binding BOOLEAN, "
+            "weight DOUBLE, created_tick DOUBLE, updated_tick DOUBLE)"
+        )
+        self._conn.execute(
+            "CREATE REL TABLE IF NOT EXISTS RIVALS("
+            "FROM Entity TO Entity, "
+            "tension DOUBLE, weight DOUBLE, immutable BOOLEAN, "
+            "created_tick DOUBLE, updated_tick DOUBLE)"
+        )
+        self._conn.execute(
+            "CREATE REL TABLE IF NOT EXISTS SANCTIONS("
+            "FROM Entity TO Entity, "
+            "severity STRING, target_sectors STRING, weight DOUBLE, "
+            "created_tick DOUBLE, updated_tick DOUBLE)"
+        )
+        self._conn.execute(
+            "CREATE REL TABLE IF NOT EXISTS SUPPLIES("
+            "FROM Entity TO Entity, "
+            "commodity STRING, volume DOUBLE, dependency DOUBLE, "
+            "weight DOUBLE, created_tick DOUBLE, updated_tick DOUBLE)"
+        )
+        self._conn.execute(
+            "CREATE REL TABLE IF NOT EXISTS CULTURAL_TIES("
+            "FROM Entity TO Entity, "
+            "affinity DOUBLE, bloc STRING, weight DOUBLE, "
+            "created_tick DOUBLE)"
+        )
+        self._conn.execute(
+            "CREATE REL TABLE IF NOT EXISTS INFLUENCES("
+            "FROM Entity TO Entity, "
+            "influence_type STRING, strength DOUBLE, weight DOUBLE, "
+            "created_tick DOUBLE, updated_tick DOUBLE)"
+        )
+        self._conn.execute(
+            "CREATE REL TABLE IF NOT EXISTS BORDERS("
+            "FROM Entity TO Entity, "
+            "contested BOOLEAN, shared_resources STRING, weight DOUBLE, "
+            "created_tick DOUBLE)"
+        )
+
+    def list_tables(self) -> list[str]:
+        result = self._conn.execute("CALL show_tables() RETURN name")
+        tables = []
+        while result.has_next():
+            tables.append(result.get_next()[0])
+        return tables
+
+    def close(self) -> None:
+        del self._conn
+        del self._db
+
+    # ------------------------------------------------------------------
+    # Task 2: Entity Node CRUD
+    # ------------------------------------------------------------------
+
+    def add_entity(self, eid: int, name: str, entity_type: str) -> None:
+        """Create an Entity node. Raises ValueError if eid already exists."""
+        if self.entity_exists(eid):
+            raise ValueError(f"Entity with eid={eid} already exists")
+        self._conn.execute(
+            "CREATE (:Entity {eid: $eid, name: $name, entity_type: $etype})",
+            {"eid": eid, "name": name, "etype": entity_type},
+        )
+
+    def get_entity(self, eid: int) -> dict | None:
+        """Return entity dict or None if not found."""
+        result = self._conn.execute(
+            "MATCH (e:Entity) WHERE e.eid = $eid "
+            "RETURN e.eid, e.name, e.entity_type",
+            {"eid": eid},
+        )
+        if result.has_next():
+            row = result.get_next()
+            return {"eid": row[0], "name": row[1], "entity_type": row[2]}
+        return None
+
+    def entity_exists(self, eid: int) -> bool:
+        """Return True if an Entity node with the given eid exists."""
+        result = self._conn.execute(
+            "MATCH (e:Entity) WHERE e.eid = $eid RETURN COUNT(*)",
+            {"eid": eid},
+        )
+        return result.get_next()[0] > 0
+
+    def sync_entities(self, registry: object, entity_type: str = "nation") -> None:
+        """Bulk-create Entity nodes from an EntityRegistry.
+
+        Only creates nodes that do not already exist (idempotent). Uses a
+        single bulk UNWIND query for all new entities — ~10x faster than
+        iterating add_entity.
+        """
+        name_to_id: dict[str, int] = registry._name_to_id  # type: ignore[attr-defined]
+        # Fetch all existing eids in one query
+        result = self._conn.execute("MATCH (e:Entity) RETURN e.eid")
+        existing: set[int] = set()
+        while result.has_next():
+            existing.add(result.get_next()[0])
+        # Build batch of new entities only
+        batch = [
+            {"eid": eid, "name": name, "etype": entity_type}
+            for name, eid in name_to_id.items()
+            if eid not in existing
+        ]
+        if not batch:
+            return
+        self._conn.execute(
+            "UNWIND $batch AS row "
+            "CREATE (:Entity {eid: row.eid, name: row.name, entity_type: row.etype})",
+            {"batch": batch},
+        )
+
+    # ------------------------------------------------------------------
+    # Task 3: Structural Edge CRUD
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _props_to_kuzu_literal(props: dict) -> str:
+        """Render a properties dict as a Kuzu inline property literal string."""
+        parts: list[str] = []
+        for k, v in props.items():
+            if isinstance(v, bool):
+                parts.append(f"{k}: {str(v).lower()}")
+            elif isinstance(v, str):
+                escaped = v.replace("'", "\\'")
+                parts.append(f"{k}: '{escaped}'")
+            else:
+                parts.append(f"{k}: {v}")
+        return ", ".join(parts)
+
+    def add_edge(
+        self,
+        edge_type: str,
+        source_eid: int,
+        target_eid: int,
+        properties: dict,
+    ) -> None:
+        """Create a directed edge of the given type between two entities."""
+        prop_str = self._props_to_kuzu_literal(properties)
+        q = (
+            f"MATCH (a:Entity), (b:Entity) "
+            f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
+            f"CREATE (a)-[:{edge_type} {{{prop_str}}}]->(b)"
+        )
+        self._conn.execute(q)
+
+    def bulk_add_edges(self, edge_type: str, rows: list[dict]) -> None:
+        """Bulk-create edges of the given type via a single UNWIND query.
+
+        Each row must contain 'src' and 'tgt' keys (entity IDs) plus any
+        properties defined on the edge table. All rows must have the same
+        property keys (inferred from the first row).
+
+        ~10x faster than calling add_edge in a loop — use for loading CSVs
+        or any batch of >10 edges.
+        """
+        if not rows:
+            return
+        # Infer property field names from first row (excluding src/tgt)
+        prop_keys = [k for k in rows[0] if k not in ("src", "tgt")]
+        prop_assignments = ", ".join(f"{k}: row.{k}" for k in prop_keys)
+        q = (
+            f"UNWIND $batch AS row "
+            f"MATCH (a:Entity), (b:Entity) "
+            f"WHERE a.eid = row.src AND b.eid = row.tgt "
+            f"CREATE (a)-[:{edge_type} {{{prop_assignments}}}]->(b)"
+        )
+        self._conn.execute(q, {"batch": rows})
+
+    def get_edges_from(self, eid: int, edge_type: str) -> list[dict]:
+        """Return all edges of edge_type going OUT from eid.
+
+        Each dict contains 'target_eid' plus all edge properties.
+        """
+        q = (
+            f"MATCH (a:Entity)-[r:{edge_type}]->(b:Entity) "
+            f"WHERE a.eid = {eid} "
+            f"RETURN b.eid, r.*"
+        )
+        result = self._conn.execute(q)
+        cols = result.get_column_names()
+        rows: list[dict] = []
+        while result.has_next():
+            row = result.get_next()
+            d: dict = {}
+            for i, col in enumerate(cols):
+                if col == "b.eid":
+                    d["target_eid"] = row[i]
+                else:
+                    d[col.split(".", 1)[-1]] = row[i]
+            rows.append(d)
+        return rows
+
+    def get_edges_to(self, eid: int, edge_type: str) -> list[dict]:
+        """Return all edges of edge_type coming IN to eid.
+
+        Each dict contains 'source_eid' plus all edge properties.
+        """
+        q = (
+            f"MATCH (a:Entity)-[r:{edge_type}]->(b:Entity) "
+            f"WHERE b.eid = {eid} "
+            f"RETURN a.eid, r.*"
+        )
+        result = self._conn.execute(q)
+        cols = result.get_column_names()
+        rows: list[dict] = []
+        while result.has_next():
+            row = result.get_next()
+            d: dict = {}
+            for i, col in enumerate(cols):
+                if col == "a.eid":
+                    d["source_eid"] = row[i]
+                else:
+                    d[col.split(".", 1)[-1]] = row[i]
+            rows.append(d)
+        return rows
+
+    def has_edge(self, edge_type: str, source_eid: int, target_eid: int) -> bool:
+        """Return True if a directed edge of edge_type exists between source and target."""
+        q = (
+            f"MATCH (a:Entity)-[r:{edge_type}]->(b:Entity) "
+            f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
+            f"RETURN COUNT(*)"
+        )
+        result = self._conn.execute(q)
+        return result.get_next()[0] > 0
+
+    def update_edge(
+        self,
+        edge_type: str,
+        source_eid: int,
+        target_eid: int,
+        updates: dict,
+    ) -> None:
+        """Update properties on an existing edge.
+
+        Raises ValueError if the edge has immutable=True (checked for RIVALS).
+        """
+        # Check immutability for RIVALS edges
+        if edge_type == "RIVALS":
+            q_check = (
+                f"MATCH (a:Entity)-[r:{edge_type}]->(b:Entity) "
+                f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
+                f"RETURN r.immutable"
+            )
+            result = self._conn.execute(q_check)
+            if result.has_next():
+                row = result.get_next()
+                if row[0] is True:
+                    raise ValueError(
+                        f"Cannot update immutable {edge_type} edge "
+                        f"({source_eid} -> {target_eid})"
+                    )
+
+        set_parts = []
+        for k, v in updates.items():
+            if isinstance(v, bool):
+                set_parts.append(f"r.{k} = {str(v).lower()}")
+            elif isinstance(v, str):
+                escaped = v.replace("'", "\\'")
+                set_parts.append(f"r.{k} = '{escaped}'")
+            else:
+                set_parts.append(f"r.{k} = {v}")
+        set_str = ", ".join(set_parts)
+        q = (
+            f"MATCH (a:Entity)-[r:{edge_type}]->(b:Entity) "
+            f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
+            f"SET {set_str}"
+        )
+        self._conn.execute(q)
+
+    def remove_edge(
+        self,
+        edge_type: str,
+        source_eid: int,
+        target_eid: int,
+    ) -> None:
+        """Delete a directed edge between source and target."""
+        q = (
+            f"MATCH (a:Entity)-[r:{edge_type}]->(b:Entity) "
+            f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
+            f"DELETE r"
+        )
+        self._conn.execute(q)
+
+    # ------------------------------------------------------------------
+    # Task 4: Drop-in get_affected and get_upstream
+    # ------------------------------------------------------------------
+
+    def get_affected(self, entity_id: int) -> list[dict]:
+        """Return downstream trade dependencies for entity_id.
+
+        Replicates the old DependencyGraph interface so TickProcessor works
+        without changes. Queries TRADES_WITH edges going OUT from entity.
+        """
+        q = (
+            f"MATCH (a:Entity)-[r:TRADES_WITH]->(b:Entity) "
+            f"WHERE a.eid = {entity_id} "
+            f"RETURN b.eid, r.weight, r.transfer_fn"
+        )
+        result = self._conn.execute(q)
+        rows: list[dict] = []
+        while result.has_next():
+            row = result.get_next()
+            rows.append({
+                "downstream": row[0],
+                "dep_type": "trade_dependency",
+                "weight": row[1],
+                "component_read": "Economy.trade_balance",
+                "component_write": "Economy.gdp",
+                "transfer_function": row[2] if row[2] is not None else "linear",
+            })
+        return rows
+
+    def get_upstream(self, entity_id: int) -> list[dict]:
+        """Return upstream trade dependencies for entity_id.
+
+        Replicates the old DependencyGraph interface so TickProcessor works
+        without changes. Queries TRADES_WITH edges coming IN to entity.
+        """
+        q = (
+            f"MATCH (a:Entity)-[r:TRADES_WITH]->(b:Entity) "
+            f"WHERE b.eid = {entity_id} "
+            f"RETURN a.eid, r.weight, r.transfer_fn"
+        )
+        result = self._conn.execute(q)
+        rows: list[dict] = []
+        while result.has_next():
+            row = result.get_next()
+            rows.append({
+                "upstream": row[0],
+                "dep_type": "trade_dependency",
+                "weight": row[1],
+                "component_read": "Economy.trade_balance",
+                "component_write": "Economy.gdp",
+                "transfer_function": row[2] if row[2] is not None else "linear",
+            })
+        return rows
+
+    # ------------------------------------------------------------------
+    # Task 5: Sanctions and Tension Query Methods
+    # ------------------------------------------------------------------
+
+    def get_sanctions_received(self, eid: int) -> list[dict]:
+        """Return SANCTIONS edges pointing TO entity.
+
+        Each dict: {"source_eid", "severity", "target_sectors", "weight"}.
+        """
+        q = (
+            f"MATCH (a:Entity)-[r:SANCTIONS]->(b:Entity) "
+            f"WHERE b.eid = {eid} "
+            f"RETURN a.eid, r.severity, r.target_sectors, r.weight"
+        )
+        result = self._conn.execute(q)
+        rows: list[dict] = []
+        while result.has_next():
+            row = result.get_next()
+            rows.append({
+                "source_eid": row[0],
+                "severity": row[1],
+                "target_sectors": row[2],
+                "weight": row[3],
+            })
+        return rows
+
+    def get_sanctions_imposed(self, eid: int) -> list[dict]:
+        """Return SANCTIONS edges FROM entity.
+
+        Each dict: {"target_eid", "severity", "target_sectors", "weight"}.
+        """
+        q = (
+            f"MATCH (a:Entity)-[r:SANCTIONS]->(b:Entity) "
+            f"WHERE a.eid = {eid} "
+            f"RETURN b.eid, r.severity, r.target_sectors, r.weight"
+        )
+        result = self._conn.execute(q)
+        rows: list[dict] = []
+        while result.has_next():
+            row = result.get_next()
+            rows.append({
+                "target_eid": row[0],
+                "severity": row[1],
+                "target_sectors": row[2],
+                "weight": row[3],
+            })
+        return rows
+
+    def is_sanctioned(self, eid: int) -> bool:
+        """Return True if any SANCTIONS edges point to this entity."""
+        q = (
+            f"MATCH (a:Entity)-[r:SANCTIONS]->(b:Entity) "
+            f"WHERE b.eid = {eid} "
+            f"RETURN COUNT(*)"
+        )
+        result = self._conn.execute(q)
+        return result.get_next()[0] > 0
+
+    def get_tension(self, source_eid: int, target_eid: int) -> float:
+        """Return RIVALS edge tension, or 0.0 if no edge exists."""
+        q = (
+            f"MATCH (a:Entity)-[r:RIVALS]->(b:Entity) "
+            f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
+            f"RETURN r.tension"
+        )
+        result = self._conn.execute(q)
+        if result.has_next():
+            return float(result.get_next()[0])
+        return 0.0
+
+    def get_all_tensions(self, eid: int) -> dict[int, float]:
+        """Return all RIVALS edges from entity as {target_eid: tension}."""
+        q = (
+            f"MATCH (a:Entity)-[r:RIVALS]->(b:Entity) "
+            f"WHERE a.eid = {eid} "
+            f"RETURN b.eid, r.tension"
+        )
+        result = self._conn.execute(q)
+        tensions: dict[int, float] = {}
+        while result.has_next():
+            row = result.get_next()
+            tensions[row[0]] = float(row[1])
+        return tensions
+
+    def get_rivals(self, eid: int) -> list[int]:
+        """Return list of target eids from all RIVALS edges originating at eid."""
+        q = (
+            f"MATCH (a:Entity)-[r:RIVALS]->(b:Entity) "
+            f"WHERE a.eid = {eid} "
+            f"RETURN b.eid"
+        )
+        result = self._conn.execute(q)
+        rivals: list[int] = []
+        while result.has_next():
+            rivals.append(result.get_next()[0])
+        return rivals
+
+    def set_tension(
+        self,
+        source_eid: int,
+        target_eid: int,
+        tension: float,
+        tick: float = 0.0,
+    ) -> None:
+        """Create or update a RIVALS edge with the given tension.
+
+        Creates the edge if it doesn't exist; updates tension and weight
+        if it does. weight is set equal to tension.
+        """
+        q_count = (
+            f"MATCH (a:Entity)-[r:RIVALS]->(b:Entity) "
+            f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
+            f"RETURN COUNT(*)"
+        )
+        result = self._conn.execute(q_count)
+        exists = result.get_next()[0] > 0
+
+        if exists:
+            q = (
+                f"MATCH (a:Entity)-[r:RIVALS]->(b:Entity) "
+                f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
+                f"SET r.tension = {tension}, r.weight = {tension}, "
+                f"r.updated_tick = {tick}"
+            )
+            self._conn.execute(q)
+        else:
+            q = (
+                f"MATCH (a:Entity), (b:Entity) "
+                f"WHERE a.eid = {source_eid} AND b.eid = {target_eid} "
+                f"CREATE (a)-[:RIVALS {{tension: {tension}, weight: {tension}, "
+                f"immutable: false, created_tick: {tick}, "
+                f"updated_tick: {tick}}}]->(b)"
+            )
+            self._conn.execute(q)
+
+    def bulk_update_tensions(
+        self, updates: list[tuple[int, int, float, bool]]
+    ) -> None:
+        """Batch-update many RIVALS.tension values in a single UNWIND query.
+
+        Each update is (source_eid, target_eid, new_tension, _unused).
+        The trailing bool is accepted for compatibility with callers that
+        also pass a trigger flag — it is ignored at the storage layer.
+        Immutable edges are not touched (the WHERE clause filters them).
+        """
+        if not updates:
+            return
+        batch = [
+            {"src": int(src), "tgt": int(tgt), "t": float(tension)}
+            for src, tgt, tension, _ in updates
+        ]
+        q = (
+            "UNWIND $batch AS row "
+            "MATCH (a:Entity)-[r:RIVALS]->(b:Entity) "
+            "WHERE a.eid = row.src AND b.eid = row.tgt AND r.immutable = false "
+            "SET r.tension = row.t, r.weight = row.t"
+        )
+        self._conn.execute(q, {"batch": batch})
+
+    def get_all_sanctioned_entities(self) -> list[int]:
+        """Return DISTINCT target eids from all SANCTIONS edges."""
+        result = self._conn.execute(
+            "MATCH (a:Entity)-[r:SANCTIONS]->(b:Entity) "
+            "RETURN DISTINCT b.eid"
+        )
+        eids: list[int] = []
+        while result.has_next():
+            eids.append(result.get_next()[0])
+        return eids
+
+    # ------------------------------------------------------------------
+    # Bulk read methods — avoid N+1 queries in simulation loops
+    # ------------------------------------------------------------------
+
+    def get_all_upstream_map(self) -> dict[int, list[dict]]:
+        """Return all TRADES_WITH upstream edges grouped by downstream entity.
+
+        Single query replaces N calls to get_upstream(). Use at the start of
+        a continuous update phase to avoid N+1 queries.
+
+        Returns {downstream_eid: [upstream_edge_dict, ...], ...} where each
+        upstream_edge_dict has the same shape as get_upstream() items.
+        """
+        q = (
+            "MATCH (a:Entity)-[r:TRADES_WITH]->(b:Entity) "
+            "RETURN a.eid, b.eid, r.weight, r.transfer_fn"
+        )
+        result = self._conn.execute(q)
+        grouped: dict[int, list[dict]] = {}
+        while result.has_next():
+            row = result.get_next()
+            upstream_eid, downstream_eid, weight, tfn = row[0], row[1], row[2], row[3]
+            grouped.setdefault(downstream_eid, []).append({
+                "upstream": upstream_eid,
+                "dep_type": "trade_dependency",
+                "weight": weight,
+                "component_read": "Economy.trade_balance",
+                "component_write": "Economy.gdp",
+                "transfer_function": tfn if tfn is not None else "linear",
+            })
+        return grouped
+
+    def get_sanctioned_eids(self) -> set[int]:
+        """Return set of entity IDs that have at least one SANCTIONS edge pointing to them.
+
+        Single query replaces N calls to is_sanctioned().
+        """
+        result = self._conn.execute(
+            "MATCH (a:Entity)-[r:SANCTIONS]->(b:Entity) "
+            "RETURN DISTINCT b.eid"
+        )
+        eids: set[int] = set()
+        while result.has_next():
+            eids.add(result.get_next()[0])
+        return eids
+
+    def get_all_tensions_map(self, include_immutable: bool = False) -> dict[int, dict[int, float]]:
+        """Return all RIVALS edges grouped by source.
+
+        Single query replaces N calls to get_all_tensions(). When
+        include_immutable is False (default), immutable grievance edges are
+        excluded — use that variant when iterating for tension decay.
+
+        Returns {source_eid: {target_eid: tension, ...}, ...}.
+        """
+        if include_immutable:
+            q = "MATCH (a:Entity)-[r:RIVALS]->(b:Entity) RETURN a.eid, b.eid, r.tension"
+        else:
+            q = (
+                "MATCH (a:Entity)-[r:RIVALS]->(b:Entity) "
+                "WHERE r.immutable = false "
+                "RETURN a.eid, b.eid, r.tension"
+            )
+        result = self._conn.execute(q)
+        grouped: dict[int, dict[int, float]] = {}
+        while result.has_next():
+            row = result.get_next()
+            grouped.setdefault(row[0], {})[row[1]] = float(row[2])
+        return grouped
+
+    # ------------------------------------------------------------------
+    # Task 6: Sync Verification
+    # ------------------------------------------------------------------
+
+    def verify_sync(self, world: object, registry: object) -> None:
+        """Assert all registry entities have corresponding Kuzu nodes.
+
+        Raises AssertionError with message
+        "Entity 'name' (eid=N) missing from Kuzu" for the first mismatch.
+        """
+        name_to_id: dict[str, int] = registry._name_to_id  # type: ignore[attr-defined]
+        for name, eid in name_to_id.items():
+            if not self.entity_exists(eid):
+                raise AssertionError(
+                    f"Entity '{name}' (eid={eid}) missing from Kuzu"
+                )

@@ -51,7 +51,6 @@ def _run_simulation(scenario: str, ticks: int):
     from aisim.components.climate import Climate
     from aisim.components.regulatory import Regulatory
     from aisim.components.media import Media
-    from aisim.components.diplomacy import Diplomacy
 
     world = World.from_scenario(f"scenarios/{scenario}.yaml")
     world.quiet = True

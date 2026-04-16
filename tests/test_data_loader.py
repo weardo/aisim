@@ -1,8 +1,17 @@
-from aisim.data.loader import load_nations, load_trade, load_alliances, load_profiles
+from __future__ import annotations
+
+import tempfile
+
+from aisim.data.loader import (
+    load_nations,
+    load_trade_edges,
+    load_alliance_edges,
+    load_profiles,
+)
 from aisim.engine.ecs import EntityRegistry, WorldState
+from aisim.engine.graph_store import GraphStore
 from aisim.components.economy import Economy
 from aisim.components.behavior import BehaviorProfile
-from aisim.components.relationships import TradeRelationship
 
 
 def test_load_nations():
@@ -19,8 +28,10 @@ def test_load_trade():
     reg = EntityRegistry()
     ws = WorldState()
     load_nations("data/world_2026/nations.csv", reg, ws)
-    trade_entities = load_trade("data/world_2026/trade.csv", reg, ws)
-    assert len(trade_entities) >= 100
+    graph = GraphStore(tempfile.mkdtemp(prefix="aisim_test_"))
+    graph.sync_entities(reg, entity_type="nation")
+    edges = load_trade_edges("data/world_2026/trade.csv", reg, graph)
+    assert edges >= 400
 
 
 def test_load_profiles():
@@ -36,5 +47,7 @@ def test_load_alliances():
     reg = EntityRegistry()
     ws = WorldState()
     load_nations("data/world_2026/nations.csv", reg, ws)
-    alliance_entities = load_alliances("data/world_2026/alliances.csv", reg, ws)
-    assert len(alliance_entities) >= 9
+    graph = GraphStore(tempfile.mkdtemp(prefix="aisim_test_"))
+    graph.sync_entities(reg, entity_type="nation")
+    edges = load_alliance_edges("data/world_2026/alliances.csv", reg, graph)
+    assert edges >= 50

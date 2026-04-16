@@ -22,7 +22,6 @@ from aisim.components.technology import Technology
 from aisim.components.climate import Climate
 from aisim.components.energy import Energy
 from aisim.components.demographics import Demographics
-from aisim.components.diplomacy import Diplomacy
 from aisim.components.regulatory import Regulatory
 from aisim.components.media import Media
 from aisim.components.corporation import Corporation
@@ -34,7 +33,7 @@ logger = logging.getLogger("aisim.rules")
 COMPONENT_MAP: dict[str, type] = {
     "Economy": Economy, "Military": Military, "Social": Social,
     "Finance": Finance, "Technology": Technology, "Climate": Climate,
-    "Energy": Energy, "Demographics": Demographics, "Diplomacy": Diplomacy,
+    "Energy": Energy, "Demographics": Demographics,
     "Regulatory": Regulatory, "Media": Media, "Corporation": Corporation,
     "HistoricalContext": HistoricalContext,
 }

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from aisim.components.economy import Economy
-from aisim.components.relationships import TradeRelationship
 from aisim.components.military import Military
 from aisim.components.energy import Energy
 from aisim.components.social import Social
@@ -12,7 +13,10 @@ from aisim.components.regulatory import Regulatory
 from aisim.components.demographics import Demographics
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent, StateChange
-from aisim.engine.graph import DependencyGraph, TRANSFER_FUNCTIONS
+from aisim.engine.transfer_functions import TRANSFER_FUNCTIONS
+
+if TYPE_CHECKING:
+    from aisim.engine.graph_store import GraphStore
 
 _SANCTION_SEVERITY = {
     "light": 0.8,
@@ -25,7 +29,7 @@ _BASE_GROWTH_RATE = 0.02  # 2% per year
 
 class EconomicsDomain:
     name = "economics"
-    owns = [Economy, TradeRelationship]
+    owns = [Economy]
     reads: list[type] = [Military, Energy, Social, Technology, Finance, Climate, Regulatory, Demographics]
     event_types = {
         "sanction_imposed", "trade_deal_signed", "resource_shock",
@@ -45,9 +49,14 @@ class EconomicsDomain:
         self._cooldowns[key] = current_time
         return True
 
-    def handle_event(self, event: SimEvent, world: WorldState) -> list[StateChange]:
+    def handle_event(
+        self,
+        event: SimEvent,
+        world: WorldState,
+        graph: "GraphStore | None" = None,
+    ) -> list[StateChange]:
         if event.event_type == "sanction_imposed":
-            return self._handle_sanction(event, world)
+            return self._handle_sanction(event, world, graph)
         if event.event_type == "currency_crisis":
             return self._handle_currency_crisis(event, world)
         if event.event_type == "energy_crisis":
@@ -59,7 +68,7 @@ class EconomicsDomain:
         if event.event_type == "financial_crisis":
             return self._handle_financial_crisis(event, world)
         if event.event_type == "trade_war":
-            return self._handle_trade_war(event, world)
+            return self._handle_trade_war(event, world, graph)
         if event.event_type == "infrastructure_investment":
             return self._handle_infrastructure(event, world)
         return []
@@ -107,38 +116,59 @@ class EconomicsDomain:
             ))
         return changes
 
-    def _handle_sanction(self, event: SimEvent, world: WorldState) -> list[StateChange]:
+    def _handle_sanction(
+        self,
+        event: SimEvent,
+        world: WorldState,
+        graph: "GraphStore | None",
+    ) -> list[StateChange]:
         changes: list[StateChange] = []
+        if graph is None:
+            return changes
         severity = event.payload.get("severity", "moderate")
         multiplier = _SANCTION_SEVERITY.get(severity, 0.5)
         source = event.source
         target = event.target
+        if source is None or target is None:
+            return changes
 
-        for eid, (tr,) in world.get_entities_with(TradeRelationship):
-            if source in tr.parties and target in tr.parties:
-                old_volume = tr.volume
-                tr.volume = old_volume * multiplier
+        # Find TRADES_WITH edges between source and target in both directions
+        # and reduce their volume.
+        total_lost_volume = 0.0
+        for direction in [(source, target), (target, source)]:
+            a, b = direction
+            edges = graph.get_edges_from(a, "TRADES_WITH")
+            for edge in edges:
+                if edge["target_eid"] != b:
+                    continue
+                old_volume = float(edge["volume"])
+                new_volume = old_volume * multiplier
+                graph.update_edge(
+                    "TRADES_WITH", a, b,
+                    {"volume": new_volume, "updated_tick": event.time},
+                )
                 changes.append(StateChange(
-                    tick=event.time, entity_id=eid,
-                    component="TradeRelationship", field="volume",
-                    old_value=old_volume, new_value=tr.volume,
+                    tick=event.time, entity_id=a,
+                    component="GraphStore", field="volume",
+                    old_value=old_volume, new_value=new_volume,
                     domain=self.name, trigger=f"event:{event.event_type}",
                     caused_by=event.caused_by,
                 ))
+                total_lost_volume += (old_volume - new_volume)
 
-                # Sanctions also reduce trade_balance for the target entity
-                lost_volume = old_volume - tr.volume
-                target_econ = world.get_component(target, Economy)
-                if target_econ is not None:
-                    old_balance = target_econ.trade_balance
-                    target_econ.trade_balance -= lost_volume
-                    changes.append(StateChange(
-                        tick=event.time, entity_id=target,
-                        component="Economy", field="trade_balance",
-                        old_value=old_balance, new_value=target_econ.trade_balance,
-                        domain=self.name, trigger=f"event:{event.event_type}",
-                        caused_by=event.caused_by,
-                    ))
+        # Sanctions also reduce trade_balance for the target entity
+        if total_lost_volume > 0:
+            target_econ = world.get_component(target, Economy)
+            if target_econ is not None:
+                old_balance = target_econ.trade_balance
+                target_econ.trade_balance -= total_lost_volume
+                changes.append(StateChange(
+                    tick=event.time, entity_id=target,
+                    component="Economy", field="trade_balance",
+                    old_value=old_balance, new_value=target_econ.trade_balance,
+                    domain=self.name, trigger=f"event:{event.event_type}",
+                    caused_by=event.caused_by,
+                ))
         return changes
 
     def _handle_pandemic(self, event: SimEvent, world: WorldState) -> list[StateChange]:
@@ -178,18 +208,36 @@ class EconomicsDomain:
             ))
         return changes
 
-    def _handle_trade_war(self, event: SimEvent, world: WorldState) -> list[StateChange]:
+    def _handle_trade_war(
+        self,
+        event: SimEvent,
+        world: WorldState,
+        graph: "GraphStore | None",
+    ) -> list[StateChange]:
         changes: list[StateChange] = []
+        if graph is None:
+            return changes
         tariff_rate = event.payload.get("tariff_rate", 0.10)
         source = event.source
         target = event.target
-        for eid, (tr,) in world.get_entities_with(TradeRelationship):
-            if target is not None and source in tr.parties and target in tr.parties:
-                old_vol = tr.volume
-                tr.volume *= (1 - tariff_rate * 0.5)
+        if source is None or target is None:
+            return changes
+        factor = 1 - tariff_rate * 0.5
+        # Apply to both directions of TRADES_WITH between source and target
+        for a, b in [(source, target), (target, source)]:
+            edges = graph.get_edges_from(a, "TRADES_WITH")
+            for edge in edges:
+                if edge["target_eid"] != b:
+                    continue
+                old_vol = float(edge["volume"])
+                new_vol = old_vol * factor
+                graph.update_edge(
+                    "TRADES_WITH", a, b,
+                    {"volume": new_vol, "updated_tick": event.time},
+                )
                 changes.append(StateChange(
-                    tick=event.time, entity_id=eid, component="TradeRelationship",
-                    field="volume", old_value=old_vol, new_value=tr.volume,
+                    tick=event.time, entity_id=a, component="GraphStore",
+                    field="volume", old_value=old_vol, new_value=new_vol,
                     domain=self.name, trigger=f"event:{event.event_type}",
                     caused_by=event.caused_by,
                 ))
@@ -211,7 +259,12 @@ class EconomicsDomain:
             ))
         return changes
 
-    def update_continuous(self, world: WorldState, dt: float, graph: DependencyGraph) -> list[StateChange]:
+    def update_continuous(
+        self,
+        world: WorldState,
+        dt: float,
+        graph: "GraphStore",
+    ) -> list[StateChange]:
         changes: list[StateChange] = []
         daily_growth = _BASE_GROWTH_RATE / 365.0
 
@@ -220,6 +273,7 @@ class EconomicsDomain:
             growth = daily_growth * econ.gdp * dt
 
             # Trade dependency effects — normalized by upstream GDP
+            # graph is a GraphCache per tick; get_upstream is O(1) after first call
             for dep in graph.get_upstream(eid):
                 upstream_id = dep["upstream"]
                 upstream_econ = world.get_component(upstream_id, Economy)

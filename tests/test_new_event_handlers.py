@@ -1,11 +1,14 @@
+from __future__ import annotations
+
+import tempfile
+
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent
+from aisim.engine.graph_store import GraphStore
 from aisim.components.economy import Economy
 from aisim.components.social import Social
 from aisim.components.military import Military
-from aisim.components.diplomacy import Diplomacy
 from aisim.components.media import Media
-from aisim.components.relationships import TradeRelationship
 from aisim.domains.economics import EconomicsDomain
 from aisim.domains.social import SocialDomain
 from aisim.domains.military import MilitaryDomain
@@ -44,15 +47,40 @@ def test_trade_war_reduces_volume():
                                     trade_balance=0, debt_to_gdp=1.0))
     china = ws.create_entity(Economy(gdp=18e12, inflation=0.02, unemployment=0.05,
                                       trade_balance=0, debt_to_gdp=0.8))
-    trade = ws.create_entity(TradeRelationship(parties=[usa, china], volume=700e9,
-                                                tariff_rate=0.10, dependency_score=0.3))
+
+    graph = GraphStore(tempfile.mkdtemp(prefix="aisim_test_"))
+    graph.add_entity(usa, "usa", "nation")
+    graph.add_entity(china, "china", "nation")
+    graph.add_edge("TRADES_WITH", usa, china, {
+        "volume": 700e9,
+        "tariff_rate": 0.10,
+        "dependency_score": 0.3,
+        "weight": 0.3 / 3650.0,
+        "transfer_fn": "linear_dampened",
+        "sectors": "",
+        "created_tick": 0.0,
+        "updated_tick": 0.0,
+    })
+    graph.add_edge("TRADES_WITH", china, usa, {
+        "volume": 700e9,
+        "tariff_rate": 0.10,
+        "dependency_score": 0.3,
+        "weight": 0.3 / 3650.0,
+        "transfer_fn": "linear_dampened",
+        "sectors": "",
+        "created_tick": 0.0,
+        "updated_tick": 0.0,
+    })
+
     domain = EconomicsDomain()
     event = SimEvent(time=10.0, priority=1, event_type="trade_war",
                      source=usa, target=china,
                      payload={"tariff_rate": 0.25}, caused_by=[])
-    domain.handle_event(event, ws)
-    tr = ws.get_component(trade, TradeRelationship)
-    assert tr.volume < 700e9
+    domain.handle_event(event, ws, graph=graph)
+
+    edges = graph.get_edges_from(usa, "TRADES_WITH")
+    trade_edge = next(e for e in edges if e["target_eid"] == china)
+    assert trade_edge["volume"] < 700e9
 
 
 def test_coup_destabilizes():

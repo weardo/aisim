@@ -1,6 +1,11 @@
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent
-from aisim.engine.graph import DependencyGraph
+import tempfile
+from aisim.engine.graph_store import GraphStore
+
+
+def _make_graph() -> GraphStore:
+    return GraphStore(tempfile.mkdtemp(prefix="aisim_test_graph_"))
 from aisim.components.media import Media
 from aisim.components.social import Social
 from aisim.domains.media import MediaDomain
@@ -40,7 +45,7 @@ def test_media_properties():
 def test_disinformation_dynamics():
     ws, free, authoritarian, _ = _make_world()
     d = MediaDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     free_media = ws.get_component(free, Media)
     auth_media = ws.get_component(authoritarian, Media)
     old_free_disinfo = free_media.disinformation_level
@@ -57,7 +62,7 @@ def test_disinformation_dynamics():
 def test_internet_growth():
     ws, _, _, unstable = _make_world()
     d = MediaDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     media = ws.get_component(unstable, Media)
     old_internet = media.internet_penetration
     d.update_continuous(ws, dt=30.0, graph=graph)

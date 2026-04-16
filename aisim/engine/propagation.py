@@ -3,7 +3,8 @@ from __future__ import annotations
 from aisim.components.economy import Economy, ECONOMY_BOUNDS
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import EventBus, SimEvent, StateChange
-from aisim.engine.graph import DependencyGraph
+from aisim.engine.graph_store import GraphStore
+from aisim.engine.graph_cache import GraphCache
 from aisim.domains.base import Domain
 
 _BOUNDS_REGISTRY: dict[type, dict[str, tuple[float, float]]] = {}
@@ -49,7 +50,7 @@ register_bounds(Finance, FINANCE_BOUNDS)
 class TickProcessor:
     """Orchestrates the 3-phase tick: discrete -> continuous -> resolution."""
 
-    def __init__(self, world: WorldState, graph: DependencyGraph,
+    def __init__(self, world: WorldState, graph: GraphStore,
                  bus: EventBus, domains: list[Domain]) -> None:
         self.world = world
         self.graph = graph
@@ -63,10 +64,15 @@ class TickProcessor:
     def process_tick(self, event: SimEvent, current_time: float) -> list[StateChange]:
         all_changes: list[StateChange] = []
 
+        # Fresh per-tick read-through cache over self.graph. Domains see this
+        # instead of the underlying GraphStore, so bulk queries are memoized
+        # for the duration of this tick (avoids N+1 Kuzu queries per tick).
+        graph_view = GraphCache(self.graph)
+
         # Phase 1: DISCRETE
         for domain in self.domains:
             if event.event_type in self._get_subscriptions(domain):
-                changes = domain.handle_event(event, self.world)
+                changes = self._dispatch_handle_event(domain, event, graph_view)
                 for c in changes:
                     c.tick = current_time
                 all_changes.extend(changes)
@@ -80,12 +86,12 @@ class TickProcessor:
         # Phase 2: CONTINUOUS
         affected_entities = set()
         for change in all_changes:
-            for dep in self.graph.get_affected(change.entity_id):
+            for dep in graph_view.get_affected(change.entity_id):
                 affected_entities.add(dep["downstream"])
 
         for domain in self.domains:
             dt = self._get_dt(current_time, affected_entities)
-            continuous_changes = domain.update_continuous(self.world, dt=dt, graph=self.graph)
+            continuous_changes = domain.update_continuous(self.world, dt=dt, graph=graph_view)
             for c in continuous_changes:
                 c.tick = current_time
             all_changes.extend(continuous_changes)
@@ -102,7 +108,7 @@ class TickProcessor:
         all_changes.extend(self._enforce_all_bounds(current_time))
 
         for domain in self.domains:
-            new_events = domain.check_thresholds(self.world, current_time)
+            new_events = self._dispatch_check_thresholds(domain, current_time, graph_view)
             for evt in new_events:
                 evt.time = current_time + 1.0
                 self.bus.publish(evt)
@@ -118,7 +124,10 @@ class TickProcessor:
         return all_changes
 
     def process_heartbeat(self, domain: Domain, current_time: float, dt: float) -> list[StateChange]:
-        changes = domain.update_continuous(self.world, dt=dt, graph=self.graph)
+        # Fresh per-heartbeat cache — one heartbeat = one continuous update for
+        # a single domain. Cache is scoped to this heartbeat only.
+        graph_view = GraphCache(self.graph)
+        changes = domain.update_continuous(self.world, dt=dt, graph=graph_view)
         for c in changes:
             c.tick = current_time
 
@@ -131,7 +140,7 @@ class TickProcessor:
 
         changes.extend(self._enforce_all_bounds(current_time))
 
-        new_events = domain.check_thresholds(self.world, current_time)
+        new_events = self._dispatch_check_thresholds(domain, current_time, graph_view)
         for evt in new_events:
             evt.time = current_time + domain.heartbeat_interval
             self.bus.publish(evt)
@@ -184,6 +193,34 @@ class TickProcessor:
                     a.tick = current_time
                     anomalies.append(a)
         return anomalies
+
+    def _dispatch_handle_event(
+        self, domain: Domain, event: SimEvent, graph_view: "GraphCache"
+    ) -> list[StateChange]:
+        """Call domain.handle_event, passing graph if the method accepts it."""
+        try:
+            import inspect
+            sig = inspect.signature(domain.handle_event)
+            if "graph" in sig.parameters:
+                return domain.handle_event(event, self.world, graph=graph_view)
+        except (TypeError, ValueError):
+            pass
+        return domain.handle_event(event, self.world)
+
+    def _dispatch_check_thresholds(
+        self, domain: Domain, current_time: float, graph_view: "GraphCache"
+    ) -> list[SimEvent]:
+        """Call domain.check_thresholds, passing graph if accepted."""
+        try:
+            import inspect
+            sig = inspect.signature(domain.check_thresholds)
+            if "graph" in sig.parameters:
+                return domain.check_thresholds(
+                    self.world, current_time, graph=graph_view
+                )
+        except (TypeError, ValueError):
+            pass
+        return domain.check_thresholds(self.world, current_time)
 
     def _get_subscriptions(self, domain: Domain) -> set[str]:
         return getattr(domain, "event_types", set())

@@ -1,9 +1,13 @@
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent
-from aisim.engine.graph import DependencyGraph
+import tempfile
+from aisim.engine.graph_store import GraphStore
+
+
+def _make_graph() -> GraphStore:
+    return GraphStore(tempfile.mkdtemp(prefix="aisim_test_graph_"))
 from aisim.components.economy import Economy
 from aisim.components.technology import Technology
-from aisim.components.diplomacy import Diplomacy
 from aisim.domains.technology import TechnologyDomain
 
 
@@ -14,14 +18,12 @@ def _make_world():
                 trade_balance=-1.07e12, debt_to_gdp=1.22),
         Technology(innovation_index=0.90, rd_spending_gdp=0.035,
                    digital_infrastructure=0.92, tech_workforce_ratio=0.12),
-        Diplomacy(),
     )
     nigeria = ws.create_entity(
         Economy(gdp=391e9, inflation=0.282, unemployment=0.053,
                 trade_balance=-5e9, debt_to_gdp=0.38),
         Technology(innovation_index=0.20, rd_spending_gdp=0.001,
                    digital_infrastructure=0.35, tech_workforce_ratio=0.02),
-        Diplomacy(),
     )
     return ws, usa, nigeria
 
@@ -36,7 +38,7 @@ def test_technology_properties():
 def test_innovation_grows_with_rd():
     ws, usa, _ = _make_world()
     d = TechnologyDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     old_index = ws.get_component(usa, Technology).innovation_index
     d.update_continuous(ws, dt=30.0, graph=graph)
     new_index = ws.get_component(usa, Technology).innovation_index
@@ -46,7 +48,7 @@ def test_innovation_grows_with_rd():
 def test_digital_infra_improves_for_developing():
     ws, _, nigeria = _make_world()
     d = TechnologyDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     old_infra = ws.get_component(nigeria, Technology).digital_infrastructure
     d.update_continuous(ws, dt=30.0, graph=graph)
     new_infra = ws.get_component(nigeria, Technology).digital_infrastructure
@@ -74,22 +76,29 @@ def test_tech_sanctions_reduce_infra():
 
 
 def test_sanctions_reduce_innovation_growth():
-    ws, _, nigeria = _make_world()
-    # Add a sanction to nigeria
-    diplo = ws.get_component(nigeria, Diplomacy)
-    diplo.sanctions_received.append(1)
+    ws, usa, nigeria = _make_world()
+    # Sanction nigeria by adding a SANCTIONS edge in the graph
+    graph = _make_graph()
+    graph.add_entity(usa, "usa", "nation")
+    graph.add_entity(nigeria, "nigeria", "nation")
+    graph.add_edge("SANCTIONS", usa, nigeria, {
+        "severity": "moderate", "target_sectors": "technology",
+        "weight": 0.5, "created_tick": 0.0, "updated_tick": 0.0,
+    })
 
     d_sanctioned = TechnologyDomain()
-    graph = DependencyGraph()
     old_index = ws.get_component(nigeria, Technology).innovation_index
     d_sanctioned.update_continuous(ws, dt=30.0, graph=graph)
     sanctioned_growth = ws.get_component(nigeria, Technology).innovation_index - old_index
 
-    # Without sanctions
-    ws2, _, nigeria2 = _make_world()
+    # Without sanctions — fresh world, fresh graph without the SANCTIONS edge
+    ws2, usa2, nigeria2 = _make_world()
+    graph2 = _make_graph()
+    graph2.add_entity(usa2, "usa", "nation")
+    graph2.add_entity(nigeria2, "nigeria", "nation")
     d_normal = TechnologyDomain()
     old_index2 = ws2.get_component(nigeria2, Technology).innovation_index
-    d_normal.update_continuous(ws2, dt=30.0, graph=graph)
+    d_normal.update_continuous(ws2, dt=30.0, graph=graph2)
     normal_growth = ws2.get_component(nigeria2, Technology).innovation_index - old_index2
 
     assert sanctioned_growth < normal_growth

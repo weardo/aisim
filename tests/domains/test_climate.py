@@ -1,6 +1,11 @@
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent
-from aisim.engine.graph import DependencyGraph
+import tempfile
+from aisim.engine.graph_store import GraphStore
+
+
+def _make_graph() -> GraphStore:
+    return GraphStore(tempfile.mkdtemp(prefix="aisim_test_graph_"))
 from aisim.components.economy import Economy
 from aisim.components.energy import Energy
 from aisim.components.climate import Climate
@@ -43,7 +48,7 @@ def test_climate_domain_properties():
 def test_emissions_grow_with_gdp():
     ws, usa, _ = _make_world()
     d = ClimateDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     old_emissions = ws.get_component(usa, Climate).co2_emissions
     d.update_continuous(ws, dt=90.0, graph=graph)
     new_emissions = ws.get_component(usa, Climate).co2_emissions
@@ -56,7 +61,7 @@ def test_emissions_grow_with_gdp():
 def test_green_policy_reduces_emissions_more_than_baseline():
     ws, usa, sweden = _make_world()
     d = ClimateDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     # Run for longer to see difference
     old_usa = ws.get_component(usa, Climate).co2_emissions
     old_sweden = ws.get_component(sweden, Climate).co2_emissions
@@ -70,7 +75,7 @@ def test_green_policy_reduces_emissions_more_than_baseline():
 def test_disaster_risk_increases_with_temperature():
     ws, usa, _ = _make_world()
     d = ClimateDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     old_risk = ws.get_component(usa, Climate).disaster_risk
     d.update_continuous(ws, dt=90.0, graph=graph)
     new_risk = ws.get_component(usa, Climate).disaster_risk
