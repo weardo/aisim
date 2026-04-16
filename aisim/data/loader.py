@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import csv
+from typing import TYPE_CHECKING
 
 from aisim.components.behavior import BehaviorProfile
 from aisim.components.corporation import Corporation
 from aisim.components.demographics import Demographics
-from aisim.components.diplomacy import Diplomacy
 from aisim.components.economy import Economy
 from aisim.components.energy import Energy
 from aisim.components.climate import Climate
@@ -18,6 +18,9 @@ from aisim.components.relationships import Alliance, TradeRelationship
 from aisim.components.technology import Technology
 from aisim.components.history import HistoricalContext
 from aisim.engine.ecs import EntityRegistry, WorldState
+
+if TYPE_CHECKING:
+    from aisim.engine.graph_store import GraphStore
 
 
 def load_nations(path: str, registry: EntityRegistry, world: WorldState) -> list[int]:
@@ -32,7 +35,6 @@ def load_nations(path: str, registry: EntityRegistry, world: WorldState) -> list
                     trade_balance=float(row["trade_balance"]),
                     debt_to_gdp=float(row["debt_to_gdp"]),
                 ),
-                Diplomacy(),
                 entity_id=eid,
             )
             entity_ids.append(eid)
@@ -75,10 +77,6 @@ def load_alliances(path: str, registry: EntityRegistry, world: WorldState) -> li
                 ),
                 entity_id=eid,
             )
-            for mid in member_ids:
-                diplo = world.get_component(mid, Diplomacy)
-                if diplo is not None and eid not in diplo.alliances:
-                    diplo.alliances.append(eid)
             entity_ids.append(eid)
     return entity_ids
 
@@ -254,3 +252,148 @@ def load_corporations(path: str, registry: EntityRegistry, world: WorldState) ->
             )
             entity_ids.append(eid)
     return entity_ids
+
+
+# ---------------------------------------------------------------------------
+# GraphStore-backed loaders (Task 11)
+# ---------------------------------------------------------------------------
+
+def load_trade_edges(
+    path: str,
+    registry: EntityRegistry,
+    graph: "GraphStore",
+) -> int:
+    """Read trade.csv and insert bidirectional TRADES_WITH edges.
+
+    Returns the number of edges created.
+    """
+    edges = 0
+    with open(path) as f:
+        for row in csv.DictReader(f):
+            try:
+                a_id = registry.id_of(row["party_a"])
+                b_id = registry.id_of(row["party_b"])
+            except KeyError:
+                continue
+            volume = float(row["volume"])
+            tariff_rate = float(row["tariff_rate"])
+            dependency_score = float(row["dependency_score"])
+            # Annualize and attenuate — matches the old DependencyGraph weighting.
+            weight = dependency_score / 3650.0
+            sectors = row.get("sectors", "") or ""
+            props = {
+                "volume": volume,
+                "tariff_rate": tariff_rate,
+                "dependency_score": dependency_score,
+                "weight": weight,
+                "transfer_fn": "linear_dampened",
+                "sectors": sectors,
+                "created_tick": 0.0,
+                "updated_tick": 0.0,
+            }
+            graph.add_edge("TRADES_WITH", a_id, b_id, props)
+            graph.add_edge("TRADES_WITH", b_id, a_id, props)
+            edges += 2
+    return edges
+
+
+def load_alliance_edges(
+    path: str,
+    registry: EntityRegistry,
+    graph: "GraphStore",
+) -> int:
+    """Read alliances.csv and insert pairwise ALLIED_WITH edges.
+
+    For each alliance, every ordered pair of members gets an ALLIED_WITH edge.
+    Returns the number of edges created.
+    """
+    edges = 0
+    with open(path) as f:
+        for row in csv.DictReader(f):
+            member_names = row["members"].split(";")
+            member_ids: list[int] = []
+            for name in member_names:
+                try:
+                    member_ids.append(registry.id_of(name))
+                except KeyError:
+                    continue
+            alliance_type = row["type"]
+            strength = float(row["strength"])
+            binding = row["binding"].lower() == "true"
+            for a_id in member_ids:
+                for b_id in member_ids:
+                    if a_id == b_id:
+                        continue
+                    props = {
+                        "alliance_type": alliance_type,
+                        "strength": strength,
+                        "binding": binding,
+                        "weight": strength,
+                        "created_tick": 0.0,
+                        "updated_tick": 0.0,
+                    }
+                    graph.add_edge("ALLIED_WITH", a_id, b_id, props)
+                    edges += 1
+    return edges
+
+
+def load_history_edges(
+    path: str,
+    registry: EntityRegistry,
+    graph: "GraphStore",
+) -> int:
+    """Read history.csv and insert RIVALS (immutable) + CULTURAL_TIES edges.
+
+    Returns the number of edges created.
+    """
+    edges = 0
+    with open(path) as f:
+        for row in csv.DictReader(f):
+            try:
+                src_id = registry.id_of(row["name"])
+            except KeyError:
+                continue
+
+            bloc = row.get("civilizational_bloc", "") or ""
+
+            # Grievances → immutable RIVALS edges
+            if row.get("grievances"):
+                for pair in row["grievances"].split(";"):
+                    parts = pair.split(":")
+                    if len(parts) != 2:
+                        continue
+                    try:
+                        tgt_id = registry.id_of(parts[0])
+                    except KeyError:
+                        continue
+                    tension = float(parts[1])
+                    props = {
+                        "tension": tension,
+                        "weight": tension,
+                        "immutable": True,
+                        "created_tick": 0.0,
+                        "updated_tick": 0.0,
+                    }
+                    graph.add_edge("RIVALS", src_id, tgt_id, props)
+                    edges += 1
+
+            # Cultural ties → CULTURAL_TIES edges
+            if row.get("cultural_ties"):
+                for pair in row["cultural_ties"].split(";"):
+                    parts = pair.split(":")
+                    if len(parts) != 2:
+                        continue
+                    try:
+                        tgt_id = registry.id_of(parts[0])
+                    except KeyError:
+                        continue
+                    affinity = float(parts[1])
+                    props = {
+                        "affinity": affinity,
+                        "bloc": bloc,
+                        "weight": affinity,
+                        "created_tick": 0.0,
+                    }
+                    graph.add_edge("CULTURAL_TIES", src_id, tgt_id, props)
+                    edges += 1
+    return edges
