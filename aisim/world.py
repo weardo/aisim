@@ -37,6 +37,7 @@ from aisim.components.military import Military
 from aisim.engine.ecs import EntityRegistry, WorldState
 from aisim.engine.event_bus import EventBus, SimEvent
 from aisim.engine.event_stream import EventStream
+from aisim.engine.checkpoint_writer import CheckpointWriter
 from aisim.engine.graph_store import GraphStore
 from aisim.engine.propagation import TickProcessor
 from aisim.engine.scheduled_dispatcher import ScheduledEventDispatcher
@@ -104,6 +105,16 @@ class World:
         # are skipped in _load_data because the edges are already present.
         self._graph_from_cache: bool = self._try_restore_graph_from_cache()
         self.graph = GraphStore(self._graph_db_path)
+
+        # Phase 4: checkpoint directory for temporal reconstruction.
+        # Own TemporaryDirectory (not mkdtemp) so cleanup happens even if
+        # caller forgets .close() or if the process exits mid-run.
+        self._checkpoint_tmpdir = tempfile.TemporaryDirectory(
+            prefix="aisim_ckpt_"
+        )
+        self._checkpoint_dir: str = self._checkpoint_tmpdir.name
+        self._checkpoint_interval_ticks: float = 30.0
+        self._next_checkpoint_tick: float = 30.0
 
         self.economics = EconomicsDomain()
         self.geopolitics = GeopoliticsDomain()
@@ -499,6 +510,16 @@ class World:
             if event is None:
                 break
 
+            # Phase 4: Trigger periodic checkpoints when the event's tick
+            # crosses the next scheduled checkpoint tick. The while-loop
+            # handles the case where a long time gap causes multiple
+            # checkpoints to fire.
+            while event.time >= self._next_checkpoint_tick:
+                CheckpointWriter(self._checkpoint_dir).write(
+                    self.graph, tick=self._next_checkpoint_tick,
+                )
+                self._next_checkpoint_tick += self._checkpoint_interval_ticks
+
             if event.origin != "scheduled":
                 # Persist immediately and assign event_id so
                 # ConsequenceEngine can attach AFFECTS edges.
@@ -589,5 +610,12 @@ class World:
         if tmpdir is not None:
             try:
                 tmpdir.cleanup()
+            except Exception:
+                pass
+        # Phase 4: clean up checkpoint tmpdir
+        ckpt_tmpdir = getattr(self, "_checkpoint_tmpdir", None)
+        if ckpt_tmpdir is not None:
+            try:
+                ckpt_tmpdir.cleanup()
             except Exception:
                 pass

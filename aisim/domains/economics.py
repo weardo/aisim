@@ -146,6 +146,7 @@ class EconomicsDomain:
                 graph.update_edge(
                     "TRADES_WITH", a, b,
                     {"volume": new_volume, "updated_tick": event.time},
+                    tick=event.time, event_id=event.event_id,
                 )
                 changes.append(StateChange(
                     tick=event.time, entity_id=a,
@@ -234,6 +235,7 @@ class EconomicsDomain:
                 graph.update_edge(
                     "TRADES_WITH", a, b,
                     {"volume": new_vol, "updated_tick": event.time},
+                    tick=event.time, event_id=event.event_id,
                 )
                 changes.append(StateChange(
                     tick=event.time, entity_id=a, component="GraphStore",

@@ -66,21 +66,45 @@ class GraphCache:
     # Write-through methods — pass through and invalidate the cache slice
     # ------------------------------------------------------------------
 
-    def set_tension(self, source_eid: int, target_eid: int, tension: float,
-                    tick: float = 0.0) -> None:
-        self._store.set_tension(source_eid, target_eid, tension, tick)
+    def set_tension(
+        self,
+        source_eid: int,
+        target_eid: int,
+        tension: float,
+        tick: float = 0.0,
+        event_id: int | None = None,
+    ) -> None:
+        self._store.set_tension(
+            source_eid, target_eid, tension,
+            tick=tick, event_id=event_id,
+        )
         self._tensions = None  # invalidate cached tensions
 
     def bulk_update_tensions(
-        self, updates: list[tuple[int, int, float, bool]]
+        self,
+        updates: list[tuple[int, int, float, bool]],
+        tick: float = 0.0,
+        event_id: int | None = None,
     ) -> None:
         """Pass-through to the underlying store, then invalidate tension cache."""
-        self._store.bulk_update_tensions(updates)
+        self._store.bulk_update_tensions(
+            updates, tick=tick, event_id=event_id,
+        )
         self._tensions = None
 
-    def add_edge(self, edge_type: str, source_eid: int, target_eid: int,
-                 properties: dict) -> None:
-        self._store.add_edge(edge_type, source_eid, target_eid, properties)
+    def add_edge(
+        self,
+        edge_type: str,
+        source_eid: int,
+        target_eid: int,
+        properties: dict,
+        tick: float = 0.0,
+        event_id: int | None = None,
+    ) -> None:
+        self._store.add_edge(
+            edge_type, source_eid, target_eid, properties,
+            tick=tick, event_id=event_id,
+        )
         if edge_type == "SANCTIONS":
             self._sanctioned = None
         elif edge_type == "TRADES_WITH":
@@ -88,16 +112,36 @@ class GraphCache:
         elif edge_type == "RIVALS":
             self._tensions = None
 
-    def update_edge(self, edge_type: str, source_eid: int, target_eid: int,
-                    updates: dict) -> None:
-        self._store.update_edge(edge_type, source_eid, target_eid, updates)
+    def update_edge(
+        self,
+        edge_type: str,
+        source_eid: int,
+        target_eid: int,
+        updates: dict,
+        tick: float = 0.0,
+        event_id: int | None = None,
+    ) -> None:
+        self._store.update_edge(
+            edge_type, source_eid, target_eid, updates,
+            tick=tick, event_id=event_id,
+        )
         if edge_type == "TRADES_WITH":
             self._upstream_map = None
         elif edge_type == "RIVALS":
             self._tensions = None
 
-    def remove_edge(self, edge_type: str, source_eid: int, target_eid: int) -> None:
-        self._store.remove_edge(edge_type, source_eid, target_eid)
+    def remove_edge(
+        self,
+        edge_type: str,
+        source_eid: int,
+        target_eid: int,
+        tick: float = 0.0,
+        event_id: int | None = None,
+    ) -> None:
+        self._store.remove_edge(
+            edge_type, source_eid, target_eid,
+            tick=tick, event_id=event_id,
+        )
         if edge_type == "SANCTIONS":
             self._sanctioned = None
         elif edge_type == "TRADES_WITH":
