@@ -842,6 +842,7 @@ class GraphStore:
         origin_eid: int,
         max_depth: int,
         min_weight: float,
+        edge_type_filter: list[str] | None = None,
     ) -> list[dict]:
         """Variable-length Cypher traversal from origin_eid outward.
 
@@ -853,6 +854,13 @@ class GraphStore:
           - depth: int                   path length (== len(rel_types))
 
         Kuzu requires max_depth to be a literal integer in the query text.
+
+        edge_type_filter: if provided, only traverse these edge types.
+            e.g. ["TRADES_WITH", "SUPPLIES"]. Reduces combinatorial
+            explosion on dense structural subgraphs (e.g. ALLIED_WITH).
+            None = traverse all edge types (default; use sparingly on
+            real-scale graphs). An empty list returns no paths
+            (interpreted as "no edge types wanted").
         """
         if max_depth <= 0:
             return []
@@ -860,9 +868,23 @@ class GraphStore:
         if max_depth > 10:
             max_depth = 10
 
+        # Kuzu relationship-label filter in variable-length pattern:
+        # -[rels:TYPE1|TYPE2* 1..N (r, n | WHERE r.weight > $mw)]->
+        if edge_type_filter is not None:
+            # Validate: only allow known edge types to prevent injection
+            # (although the input is from PathClassifier's table, so it
+            # should be safe — defense in depth).
+            safe_types = [t for t in edge_type_filter if t.replace("_", "").isalnum()]
+            if not safe_types:
+                return []
+            label_clause = ":" + "|".join(safe_types)
+        else:
+            label_clause = ""
+
         q = (
             f"MATCH path = (origin:Entity)"
-            f"-[rels* 1..{max_depth} (r, n | WHERE r.weight > $mw)]->"
+            f"-[rels{label_clause}* 1..{max_depth} "
+            f"(r, n | WHERE r.weight > $mw)]->"
             f"(affected:Entity) "
             f"WHERE origin.eid = $oid "
             f"RETURN affected.eid AS affected_eid, "

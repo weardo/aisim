@@ -80,6 +80,20 @@ class ConsequenceEngine:
         self.max_depth = max_depth
         self.min_weight = min_weight
         self.confidence_floor = confidence_floor
+        # Precompute the edge types this engine's domains can produce
+        # effects for. Restricts cascade_query to edges that matter,
+        # avoiding combinatorial explosion through edge types no domain
+        # actually handles. Only domains that actually implement
+        # compute_cascade_effect contribute — domains that inherit the
+        # Protocol stub (and would raise AttributeError at call time)
+        # are excluded so the filter reflects real capability.
+        implementers = {
+            name for name, domain in self._domains_by_name.items()
+            if hasattr(type(domain), "compute_cascade_effect")
+        }
+        self._relevant_edge_types = self._classifier.relevant_edge_types(
+            implementers
+        )
 
     def process(
         self,
@@ -109,6 +123,7 @@ class ConsequenceEngine:
             origin_eid=origin_eid,
             max_depth=self.max_depth,
             min_weight=self.min_weight,
+            edge_type_filter=self._relevant_edge_types,
         )
 
         # Collect per-(entity, component, field) candidates. When multiple

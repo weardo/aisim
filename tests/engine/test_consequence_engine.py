@@ -132,3 +132,44 @@ def test_consequence_engine_cycle_collision_stronger_wins(setup):
                  if c.entity_name == "china"
                  and c.component == "Economy" and c.field == "gdp"]
     assert len(china_gdp) == 1
+
+
+def test_consequence_engine_ignores_allied_with_when_no_domain_handles_it(setup):
+    """ALLIED_WITH edges are not traversed for MVP (no domain handles
+    them yet), so cascade stays fast on alliance-heavy graphs."""
+    ws, graph, usa, russia, china = setup
+    # Add a dense alliance network
+    graph.add_edge("ALLIED_WITH", russia, china, {
+        "alliance_type": "political", "strength": 0.9, "binding": True,
+        "weight": 0.9, "created_tick": 0.0, "updated_tick": 0.0,
+    })
+    graph.add_edge("ALLIED_WITH", china, usa, {
+        "alliance_type": "political", "strength": 0.9, "binding": True,
+        "weight": 0.9, "created_tick": 0.0, "updated_tick": 0.0,
+    })
+    # Also: keep the TRADES_WITH russia->china from the fixture
+    name_of = {usa: "usa", russia: "russia", china: "china"}
+    engine = ConsequenceEngine(
+        domains=[EconomicsDomain()],
+        entity_name_lookup=lambda eid: name_of.get(eid, "?"),
+        max_depth=3, min_weight=0.05,
+    )
+    ev_id = graph.create_event(
+        event_type="sanction_imposed", tick=30.0, severity="heavy",
+        source_eid=usa, target_eid=russia, origin="scenario", payload="{}",
+    )
+    event = SimEvent(
+        time=30.0, priority=1, event_type="sanction_imposed",
+        source=usa, target=russia, payload={"severity": "heavy"},
+        caused_by=[], origin="scenario", event_id=ev_id,
+    )
+    cmap = engine.process(event=event, graph=graph, world=ws)
+    # China should appear only via the TRADES_WITH path (depth 1).
+    # The ALLIED_WITH→ALLIED_WITH path (depth 2) must NOT contribute
+    # because economics doesn't care about ALLIED_WITH.
+    china_consequences = [c for c in cmap.consequences
+                          if c.entity_name == "china"]
+    # Since collision-resolution picks the strongest, and only TRADES_WITH
+    # produces an Economy.gdp effect, there's exactly one Consequence.
+    assert len(china_consequences) == 1
+    assert china_consequences[0].hop_depth == 1

@@ -35,3 +35,32 @@ def test_unknown_edge_type_yields_empty():
 def test_empty_path_yields_empty():
     pc = PathClassifier()
     assert pc.domains_for([]) == set()
+
+
+def test_relevant_edge_types_for_single_domain():
+    pc = PathClassifier()
+    # economics participates in: TRADES_WITH, SUPPLIES, SANCTIONS
+    assert pc.relevant_edge_types({"economics"}) == sorted([
+        "TRADES_WITH", "SUPPLIES", "SANCTIONS",
+    ])
+
+
+def test_relevant_edge_types_for_multiple_domains():
+    pc = PathClassifier()
+    # economics + military:
+    #   TRADES_WITH, SUPPLIES, SANCTIONS (from economics)
+    #   ALLIED_WITH, RIVALS, BORDERS (from military)
+    assert pc.relevant_edge_types({"economics", "military"}) == sorted([
+        "TRADES_WITH", "SUPPLIES", "SANCTIONS",
+        "ALLIED_WITH", "RIVALS", "BORDERS",
+    ])
+
+
+def test_relevant_edge_types_empty():
+    pc = PathClassifier()
+    assert pc.relevant_edge_types(set()) == []
+
+
+def test_relevant_edge_types_unknown_domain():
+    pc = PathClassifier()
+    assert pc.relevant_edge_types({"nonexistent"}) == []

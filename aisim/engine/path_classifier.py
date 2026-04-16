@@ -28,3 +28,16 @@ class PathClassifier:
         for edge_type in edge_types:
             result.update(_EDGE_TO_DOMAINS.get(edge_type, frozenset()))
         return result
+
+    def relevant_edge_types(self, domain_names: set[str]) -> list[str]:
+        """Return edge types that route to at least one of the given domains.
+
+        Used by ConsequenceEngine to restrict cascade traversal to edges
+        that could actually produce effects (given which domains have
+        implemented compute_cascade_effect).
+        """
+        result: list[str] = []
+        for edge_type, domains in _EDGE_TO_DOMAINS.items():
+            if domains & domain_names:
+                result.append(edge_type)
+        return sorted(result)

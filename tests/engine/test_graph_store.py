@@ -629,3 +629,45 @@ def test_cascade_query_depth_0_returns_empty(store_with_entities):
     })
     paths = s.cascade_query(origin_eid=1, max_depth=0, min_weight=0.05)
     assert paths == []
+
+
+def test_cascade_query_edge_type_filter(store_with_entities):
+    """edge_type_filter restricts traversal to specified types."""
+    s = store_with_entities
+    # Mix of edges: TRADES_WITH and ALLIED_WITH
+    s.add_edge("TRADES_WITH", 1, 2, {
+        "volume": 500.0, "tariff_rate": 0.0, "dependency_score": 0.3,
+        "weight": 0.3, "transfer_fn": "linear_dampened",
+        "sectors": "", "created_tick": 0.0, "updated_tick": 0.0,
+    })
+    s.add_edge("ALLIED_WITH", 1, 3, {
+        "alliance_type": "military", "strength": 0.8, "binding": True,
+        "weight": 0.8, "created_tick": 0.0, "updated_tick": 0.0,
+    })
+    # No filter: both edges discovered
+    all_paths = s.cascade_query(origin_eid=1, max_depth=1, min_weight=0.05)
+    assert {p["affected_eid"] for p in all_paths} == {2, 3}
+
+    # Filter to TRADES_WITH only: only entity 2 discovered
+    filtered = s.cascade_query(
+        origin_eid=1, max_depth=1, min_weight=0.05,
+        edge_type_filter=["TRADES_WITH"],
+    )
+    assert {p["affected_eid"] for p in filtered} == {2}
+    assert filtered[0]["rel_types"] == ["TRADES_WITH"]
+
+
+def test_cascade_query_edge_type_filter_empty_list(store_with_entities):
+    """Empty filter list = match nothing (not 'match everything')."""
+    s = store_with_entities
+    s.add_edge("TRADES_WITH", 1, 2, {
+        "volume": 500.0, "tariff_rate": 0.0, "dependency_score": 0.3,
+        "weight": 0.3, "transfer_fn": "linear_dampened",
+        "sectors": "", "created_tick": 0.0, "updated_tick": 0.0,
+    })
+    # edge_type_filter=[] → empty result (defensive: empty filter = nothing wanted)
+    paths = s.cascade_query(
+        origin_eid=1, max_depth=1, min_weight=0.05,
+        edge_type_filter=[],
+    )
+    assert paths == []
