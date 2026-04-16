@@ -201,3 +201,28 @@ def test_history_loaded():
     assert hist is not None
     assert hist.grievances.get("pakistan", 0) > 0.5
     assert hist.civilizational_bloc == "hindu"
+
+
+def test_events_persisted_to_kuzu():
+    """Running baseline for 30 ticks produces Event nodes in Kuzu."""
+    from aisim.world import World
+    w = World.from_scenario("scenarios/baseline.yaml")
+    w.quiet = True
+    w.scenario.duration_ticks = 30
+    w.run()
+
+    result = w.graph._conn.execute("MATCH (e:Event) RETURN COUNT(*)")
+    n_events = result.get_next()[0]
+    # 30 daily + 4 weekly + 1 monthly + etc. Conservative lower bound: 30+
+    assert n_events >= 30
+
+    # Verify origin distribution — at least "scheduled" should be present
+    result = w.graph._conn.execute(
+        "MATCH (e:Event) RETURN e.origin, COUNT(*)"
+    )
+    origins = {}
+    while result.has_next():
+        row = result.get_next()
+        origins[row[0]] = row[1]
+    assert "scheduled" in origins
+    w.cleanup()

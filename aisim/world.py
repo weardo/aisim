@@ -120,6 +120,9 @@ class World:
         self.volatility = VolatilityTracker()
         self.quiet = False
 
+        self._event_persist_buffer: list[dict] = []
+        self._event_persist_flush_threshold: int = 50
+
         # Track which entity names are nations (not trade/alliance entities)
         self._nation_names: list[str] = []
 
@@ -438,6 +441,10 @@ class World:
         matching Phase 1 behavior where threshold events were published to
         the bus (which has no subscribers today) rather than replayed as
         discrete events. See comment below.
+
+        Every processed event is buffered for batched Kuzu Event-node
+        persistence. Buffer flushes when it reaches the threshold or at
+        the end of the run.
         """
         from aisim.engine.graph_cache import GraphCache
 
@@ -445,6 +452,19 @@ class World:
             event = self.stream.next()
             if event is None:
                 break
+
+            # Buffer for batched Kuzu Event-node persistence.
+            self._event_persist_buffer.append({
+                "event_type": event.event_type,
+                "tick": float(event.time),
+                "severity": str(event.payload.get("severity", "")),
+                "source_eid": int(event.source) if event.source else 0,
+                "target_eid": event.target,
+                "origin": event.origin,
+                "payload": self._serialize_payload(event.payload),
+            })
+            if len(self._event_persist_buffer) >= self._event_persist_flush_threshold:
+                self._flush_event_buffer()
 
             graph_view = GraphCache(self.graph)
             changes = self.processor.process_event(
@@ -473,6 +493,23 @@ class World:
             # events only reached bus subscribers (currently none), avoiding
             # runaway cascades that would otherwise explode the event queue.
             self.processor.take_pending_triggered()
+
+        # Flush remaining buffered events at loop end.
+        self._flush_event_buffer()
+
+    def _flush_event_buffer(self) -> None:
+        if not self._event_persist_buffer:
+            return
+        self.graph.bulk_create_events(self._event_persist_buffer)
+        self._event_persist_buffer = []
+
+    @staticmethod
+    def _serialize_payload(payload: dict) -> str:
+        import json
+        try:
+            return json.dumps(payload, default=str)
+        except Exception:
+            return "{}"
 
     def cleanup(self) -> None:
         """Clean up resources. Call after extracting results from calibration runs."""
