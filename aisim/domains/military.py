@@ -1,19 +1,22 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from aisim.components.military import Military
-from aisim.components.diplomacy import Diplomacy
 from aisim.components.behavior import BehaviorProfile
 from aisim.components.economy import Economy
 from aisim.components.technology import Technology
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent, StateChange
-from aisim.engine.graph import DependencyGraph
+
+if TYPE_CHECKING:
+    from aisim.engine.graph_store import GraphStore
 
 
 class MilitaryDomain:
     name = "military"
     owns = [Military]
-    reads = [Economy, Diplomacy, BehaviorProfile, Technology]
+    reads = [Economy, BehaviorProfile, Technology]
     event_types = {"war_declared", "ceasefire", "military_buildup", "coup"}
     heartbeat_interval = 7.0
 
@@ -135,7 +138,12 @@ class MilitaryDomain:
                 ))
         return changes
 
-    def update_continuous(self, world: WorldState, dt: float, graph: DependencyGraph) -> list[StateChange]:
+    def update_continuous(
+        self,
+        world: WorldState,
+        dt: float,
+        graph: "GraphStore",
+    ) -> list[StateChange]:
         changes: list[StateChange] = []
         for eid, (mil,) in world.get_entities_with(Military):
             # Readiness decay when peaceful
@@ -174,7 +182,12 @@ class MilitaryDomain:
 
         return changes
 
-    def check_thresholds(self, world: WorldState, current_time: float = 0.0) -> list[SimEvent]:
+    def check_thresholds(
+        self,
+        world: WorldState,
+        current_time: float = 0.0,
+        graph: "GraphStore | None" = None,
+    ) -> list[SimEvent]:
         events: list[SimEvent] = []
         for eid, (mil,) in world.get_entities_with(Military):
             # Military crisis: low readiness during conflict
@@ -188,10 +201,10 @@ class MilitaryDomain:
                     ))
 
             # Automatic buildup when tensions are very high
-            diplo = world.get_component(eid, Diplomacy)
             profile = world.get_component(eid, BehaviorProfile)
-            if diplo and profile and profile.aggression > 0.6 and mil.readiness > 0.5:
-                for other_id, tension in diplo.diplomatic_tension.items():
+            if graph is not None and profile and profile.aggression > 0.6 and mil.readiness > 0.5:
+                tensions = graph.get_all_tensions(eid)
+                for other_id, tension in tensions.items():
                     if tension > 0.85:
                         if self._can_fire(eid, "military_buildup", current_time):
                             events.append(SimEvent(

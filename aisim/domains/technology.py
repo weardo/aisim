@@ -1,12 +1,15 @@
 from __future__ import annotations
 
-from aisim.components.diplomacy import Diplomacy
+from typing import TYPE_CHECKING
+
 from aisim.components.economy import Economy
 from aisim.components.military import Military
 from aisim.components.technology import Technology
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent, StateChange
-from aisim.engine.graph import DependencyGraph
+
+if TYPE_CHECKING:
+    from aisim.engine.graph_store import GraphStore
 
 
 class TechnologyDomain:
@@ -50,7 +53,12 @@ class TechnologyDomain:
 
         return changes
 
-    def update_continuous(self, world: WorldState, dt: float, graph: DependencyGraph) -> list[StateChange]:
+    def update_continuous(
+        self,
+        world: WorldState,
+        dt: float,
+        graph: "GraphStore",
+    ) -> list[StateChange]:
         changes: list[StateChange] = []
 
         for eid, (tech,) in world.get_entities_with(Technology):
@@ -59,8 +67,7 @@ class TechnologyDomain:
                 self._initial_innovation[eid] = tech.innovation_index
 
             # Check if entity has sanctions (reduces innovation growth by 50%)
-            diplo = world.get_component(eid, Diplomacy)
-            sanction_factor = 0.5 if (diplo is not None and len(diplo.sanctions_received) > 0) else 1.0
+            sanction_factor = 0.5 if graph.is_sanctioned(eid) else 1.0
 
             # Innovation grows based on R&D spending (monthly rate)
             old_innov = tech.innovation_index

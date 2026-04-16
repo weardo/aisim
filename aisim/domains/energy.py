@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
 from aisim.components.economy import Economy
 from aisim.components.energy import Energy
 from aisim.components.military import Military
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent, StateChange
-from aisim.engine.graph import DependencyGraph
+
+if TYPE_CHECKING:
+    from aisim.engine.graph_store import GraphStore
 
 logger = logging.getLogger(__name__)
 
@@ -67,14 +70,18 @@ class EnergyDomain:
 
         return changes
 
-    def update_continuous(self, world: WorldState, dt: float, graph: DependencyGraph) -> list[StateChange]:
+    def update_continuous(
+        self,
+        world: WorldState,
+        dt: float,
+        graph: "GraphStore",
+    ) -> list[StateChange]:
         changes: list[StateChange] = []
 
         for eid, (energy,) in world.get_entities_with(Energy):
             # Check if entity has sanctions (energy exporters reduce production by 20%)
-            from aisim.components.diplomacy import Diplomacy
-            diplo = world.get_component(eid, Diplomacy)
-            sanction_factor = 0.80 if (diplo is not None and len(diplo.sanctions_received) > 0) else 1.0
+            sanctioned = graph.is_sanctioned(eid)
+            sanction_factor = 0.80 if sanctioned else 1.0
 
             # Oil reserves deplete based on production (production is barrels/day)
             if energy.oil_production > 0:
@@ -102,7 +109,7 @@ class EnergyDomain:
 
             # Energy price adjusts based on independence
             # Low independence + sanctions → price rises
-            if energy.energy_independence < 0.5 and diplo is not None and len(diplo.sanctions_received) > 0:
+            if energy.energy_independence < 0.5 and sanctioned:
                 old_price = energy.energy_price_index
                 energy.energy_price_index = min(
                     energy.energy_price_index + 0.001 * (1.0 - energy.energy_independence) * dt,
