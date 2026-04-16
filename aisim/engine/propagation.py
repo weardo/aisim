@@ -3,7 +3,7 @@ from __future__ import annotations
 from aisim.components.economy import Economy, ECONOMY_BOUNDS
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import EventBus, SimEvent, StateChange
-from aisim.engine.graph import DependencyGraph
+from aisim.engine.graph_store import GraphStore
 from aisim.domains.base import Domain
 
 _BOUNDS_REGISTRY: dict[type, dict[str, tuple[float, float]]] = {}
@@ -49,7 +49,7 @@ register_bounds(Finance, FINANCE_BOUNDS)
 class TickProcessor:
     """Orchestrates the 3-phase tick: discrete -> continuous -> resolution."""
 
-    def __init__(self, world: WorldState, graph: DependencyGraph,
+    def __init__(self, world: WorldState, graph: GraphStore,
                  bus: EventBus, domains: list[Domain]) -> None:
         self.world = world
         self.graph = graph
