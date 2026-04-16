@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import tempfile
 
 import pytest
@@ -15,14 +14,13 @@ from aisim.engine.graph_store import GraphStore
 
 @pytest.fixture
 def tmp_dir():
-    path = tempfile.mkdtemp(prefix="aisim_ckpt_test_")
-    yield path
-    shutil.rmtree(path, ignore_errors=True)
+    with tempfile.TemporaryDirectory(prefix="aisim_ckpt_test_") as path:
+        yield path
 
 
 @pytest.fixture
 def store_with_edges(tmp_dir):
-    store = GraphStore(tempfile.mkdtemp(prefix="aisim_ckpt_graph_"))
+    store = GraphStore.create_temp(prefix="aisim_ckpt_graph_")
     store.add_entity(1, "usa", "nation")
     store.add_entity(2, "china", "nation")
     store.add_entity(3, "russia", "nation")

@@ -19,7 +19,7 @@ def world_with_one_nation():
         Economy(gdp=1.0e12, inflation=0.02, unemployment=0.04,
                 trade_balance=0.0, debt_to_gdp=0.5),
     )
-    graph = GraphStore(tempfile.mkdtemp(prefix="aisim_test_disp_"))
+    graph = GraphStore.create_temp(prefix="aisim_test_disp_")
     graph.add_entity(eid, "usa", "nation")
     return ws, graph, eid
 

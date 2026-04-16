@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import tempfile
-
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent
 from aisim.engine.graph_store import GraphStore
@@ -11,7 +9,7 @@ from aisim.domains.geopolitics import GeopoliticsDomain
 
 
 def _make_graph() -> GraphStore:
-    return GraphStore(tempfile.mkdtemp(prefix="aisim_test_graph_"))
+    return GraphStore.create_temp(prefix="aisim_test_graph_")
 
 
 def _make_world():

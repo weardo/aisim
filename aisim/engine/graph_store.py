@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 
 import kuzu
 
@@ -14,6 +15,10 @@ class GraphStore:
     Args:
         db_path: Path for the Kuzu database file. If an existing directory is
             provided, the database file is created as ``graph.db`` inside it.
+
+    For throwaway stores (tests, scenario runs), use ``GraphStore.create_temp()``
+    — it creates a self-cleaning ``TemporaryDirectory`` that survives even if
+    ``.close()`` is never called (auto-removed on GC or interpreter exit).
     """
 
     def __init__(self, db_path: str) -> None:
@@ -24,7 +29,28 @@ class GraphStore:
             db_path = os.path.join(db_path, "graph.db")
         self._db = kuzu.Database(db_path)
         self._conn = kuzu.Connection(self._db)
+        # If the store was created via create_temp(), this holds a
+        # TemporaryDirectory that will auto-clean on GC / exit.
+        self._owned_tmpdir: tempfile.TemporaryDirectory | None = None
         self._init_schema()
+
+    @classmethod
+    def create_temp(cls, prefix: str = "aisim_graph_") -> "GraphStore":
+        """Create a GraphStore backed by a self-managing temp directory.
+
+        The temp dir is cleaned up automatically:
+          - when ``.close()`` is called explicitly
+          - when the GraphStore (and its owned TemporaryDirectory) is
+            garbage-collected
+          - when the Python interpreter exits normally
+
+        This is the recommended constructor for tests and scenario runs —
+        callers don't need to remember to call ``.close()``.
+        """
+        tmpdir = tempfile.TemporaryDirectory(prefix=prefix)
+        store = cls(os.path.join(tmpdir.name, "graph.db"))
+        store._owned_tmpdir = tmpdir
+        return store
 
     def _init_schema(self) -> None:
         self._conn.execute(
@@ -126,8 +152,28 @@ class GraphStore:
         return tables
 
     def close(self) -> None:
-        del self._conn
-        del self._db
+        """Release Kuzu resources and, if this store owns a TemporaryDirectory
+        (created via ``create_temp``), clean it up.
+
+        Safe to call multiple times.
+        """
+        try:
+            del self._conn
+        except AttributeError:
+            pass
+        try:
+            del self._db
+        except AttributeError:
+            pass
+        tmp = getattr(self, "_owned_tmpdir", None)
+        if tmp is not None:
+            try:
+                tmp.cleanup()
+            except Exception:
+                # TemporaryDirectory.cleanup raises if already cleaned
+                # on Windows / certain Python versions. Idempotent-safe.
+                pass
+            self._owned_tmpdir = None
 
     # ------------------------------------------------------------------
     # Task 2: Entity Node CRUD

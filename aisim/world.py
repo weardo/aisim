@@ -54,14 +54,22 @@ from aisim.scenario import Scenario
 # (b) entity IDs are deterministic — EntityRegistry assigns them sequentially
 # in the same order load_nations/corporations/shadow/history reads rows;
 # (c) each World gets its own _graph_db_dir so per-World mutations are isolated.
-_KUZU_SNAPSHOT_CACHE: dict[str, str] = {}
+# Each entry is a TemporaryDirectory object, not a path string. That way
+# Python's built-in weakref.finalize on TemporaryDirectory cleans up the
+# directory automatically if the interpreter exits without _cleanup_snapshot_cache
+# running (e.g. atexit hooks skipped on os._exit). The atexit handler remains
+# for deterministic cleanup on normal interpreter shutdown.
+_KUZU_SNAPSHOT_CACHE: dict[str, tempfile.TemporaryDirectory] = {}
 _KUZU_SNAPSHOT_LOCK = threading.Lock()
 
 
 def _cleanup_snapshot_cache() -> None:
     """Remove all cached Kuzu snapshot dirs at process exit."""
-    for snapshot_dir in _KUZU_SNAPSHOT_CACHE.values():
-        shutil.rmtree(snapshot_dir, ignore_errors=True)
+    for snapshot_tmpdir in _KUZU_SNAPSHOT_CACHE.values():
+        try:
+            snapshot_tmpdir.cleanup()
+        except Exception:
+            pass
     _KUZU_SNAPSHOT_CACHE.clear()
 
 
@@ -83,8 +91,13 @@ class World:
         self.dispatcher: ScheduledEventDispatcher | None = None  # set after domains
         self.bus = EventBus()
         # GraphStore is Kuzu-backed; each World gets an isolated DB file so
-        # multiple worlds (e.g. sensitivity runs) can coexist.
-        self._graph_db_dir = tempfile.mkdtemp(prefix="aisim_graph_")
+        # multiple worlds (e.g. sensitivity runs) can coexist. Using
+        # TemporaryDirectory (not mkdtemp) so that if a caller forgets
+        # to call cleanup()/close(), Python still removes the directory
+        # on GC of the World (via TemporaryDirectory's internal
+        # weakref.finalize) or at interpreter exit.
+        self._graph_tmpdir = tempfile.TemporaryDirectory(prefix="aisim_graph_")
+        self._graph_db_dir = self._graph_tmpdir.name
         self._graph_db_path = os.path.join(self._graph_db_dir, "world.kuzu")
         # True when the Kuzu DB was restored from a module-level cache — in
         # that case load_trade_edges / load_alliance_edges / load_history_edges
@@ -197,14 +210,17 @@ class World:
         """
         base_key = os.path.abspath(self.scenario.base_data)
         with _KUZU_SNAPSHOT_LOCK:
-            snapshot = _KUZU_SNAPSHOT_CACHE.get(base_key)
-        if not snapshot or not os.path.isdir(snapshot):
+            snapshot_tmpdir = _KUZU_SNAPSHOT_CACHE.get(base_key)
+        if snapshot_tmpdir is None:
+            return False
+        snapshot_path = snapshot_tmpdir.name
+        if not os.path.isdir(snapshot_path):
             return False
         # Copy every file in the snapshot dir into our graph_db_dir.
         # Kuzu uses "<name>.kuzu" (main) and "<name>.kuzu.wal" (WAL) files;
         # copying both preserves exact state.
-        for fname in os.listdir(snapshot):
-            src = os.path.join(snapshot, fname)
+        for fname in os.listdir(snapshot_path):
+            src = os.path.join(snapshot_path, fname)
             dst = os.path.join(self._graph_db_dir, fname)
             if os.path.isfile(src):
                 shutil.copyfile(src, dst)
@@ -223,13 +239,17 @@ class World:
             # snapshot captures all committed data. Reopen the connection
             # after so _load_data's remaining edits (if any) still work.
             self.graph._conn.execute("CHECKPOINT;")
-            snapshot_dir = tempfile.mkdtemp(prefix="aisim_kuzu_snap_")
+            snapshot_tmpdir = tempfile.TemporaryDirectory(prefix="aisim_kuzu_snap_")
             for fname in os.listdir(self._graph_db_dir):
                 src = os.path.join(self._graph_db_dir, fname)
-                dst = os.path.join(snapshot_dir, fname)
+                dst = os.path.join(snapshot_tmpdir.name, fname)
                 if os.path.isfile(src):
                     shutil.copyfile(src, dst)
-            _KUZU_SNAPSHOT_CACHE[base_key] = snapshot_dir
+            # Store the TemporaryDirectory object so its own finalize +
+            # our atexit handler both keep the directory alive. Holding
+            # the object here (not just the path) is what lets Python
+            # clean up the directory reliably on GC / exit.
+            _KUZU_SNAPSHOT_CACHE[base_key] = snapshot_tmpdir
 
     def _load_data(self) -> None:
         base = self.scenario.base_data
@@ -560,14 +580,14 @@ class World:
 
     def close(self) -> None:
         self.provenance.close()
-        # Release the Kuzu graph database and remove its temp dir.
+        # Release the Kuzu graph database first, then its temp dir.
         try:
             self.graph.close()
         except Exception:
             pass
-        try:
-            import shutil
-            if getattr(self, "_graph_db_dir", None):
-                shutil.rmtree(self._graph_db_dir, ignore_errors=True)
-        except Exception:
-            pass
+        tmpdir = getattr(self, "_graph_tmpdir", None)
+        if tmpdir is not None:
+            try:
+                tmpdir.cleanup()
+            except Exception:
+                pass

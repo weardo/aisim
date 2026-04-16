@@ -28,7 +28,7 @@ def test_load_trade():
     reg = EntityRegistry()
     ws = WorldState()
     load_nations("data/world_2026/nations.csv", reg, ws)
-    graph = GraphStore(tempfile.mkdtemp(prefix="aisim_test_"))
+    graph = GraphStore.create_temp(prefix="aisim_test_")
     graph.sync_entities(reg, entity_type="nation")
     edges = load_trade_edges("data/world_2026/trade.csv", reg, graph)
     assert edges >= 400
@@ -47,7 +47,7 @@ def test_load_alliances():
     reg = EntityRegistry()
     ws = WorldState()
     load_nations("data/world_2026/nations.csv", reg, ws)
-    graph = GraphStore(tempfile.mkdtemp(prefix="aisim_test_"))
+    graph = GraphStore.create_temp(prefix="aisim_test_")
     graph.sync_entities(reg, entity_type="nation")
     edges = load_alliance_edges("data/world_2026/alliances.csv", reg, graph)
     assert edges >= 50

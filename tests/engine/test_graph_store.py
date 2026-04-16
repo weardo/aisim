@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import shutil
 import tempfile
 
 import pytest
@@ -10,9 +9,8 @@ from aisim.engine.graph_store import GraphStore
 
 @pytest.fixture
 def tmp_db_path():
-    path = tempfile.mkdtemp(prefix="aisim_test_kuzu_")
-    yield path
-    shutil.rmtree(path, ignore_errors=True)
+    with tempfile.TemporaryDirectory(prefix="aisim_test_kuzu_") as path:
+        yield path
 
 
 @pytest.fixture

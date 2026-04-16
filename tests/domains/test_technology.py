@@ -1,11 +1,10 @@
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent
-import tempfile
 from aisim.engine.graph_store import GraphStore
 
 
 def _make_graph() -> GraphStore:
-    return GraphStore(tempfile.mkdtemp(prefix="aisim_test_graph_"))
+    return GraphStore.create_temp(prefix="aisim_test_graph_")
 from aisim.components.economy import Economy
 from aisim.components.technology import Technology
 from aisim.domains.technology import TechnologyDomain
