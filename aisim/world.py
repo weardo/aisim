@@ -131,9 +131,36 @@ class World:
         self._schedule_events()
         self._register_recurring_events()
 
+        from aisim.engine.consequence_engine import ConsequenceEngine
+
+        def _name_of(eid: int) -> str:
+            try:
+                return self.registry.name_of(eid)
+            except Exception:
+                return "?"
+
+        # min_weight=1e-10 because TRADES_WITH edges carry weight =
+        # dependency_score / 3650 (daily attenuation of yearly impact),
+        # which makes real weights O(1e-7). The default spec-value of
+        # 0.05 would filter out every trade edge. edge_type_filter in
+        # ConsequenceEngine already prevents ALLIED_WITH explosion, so
+        # we don't need min_weight as a structural-explosion guard.
+        # max_depth=3 keeps path count bounded on the real graph
+        # (~3,400 paths from russia at depth 3 on a baseline scenario).
+        self.consequence_engine = ConsequenceEngine(
+            domains=self.domains,
+            entity_name_lookup=_name_of,
+            max_depth=3,
+            min_weight=1e-10,
+            confidence_floor=0.0,
+        )
+
         self.processor = TickProcessor(
-            world=self.state, graph=self.graph,
-            bus=self.bus, domains=self.domains,
+            world=self.state,
+            graph=self.graph,
+            bus=self.bus,
+            domains=self.domains,
+            consequence_engine=self.consequence_engine,
         )
 
         from aisim.engine.rules import RuleEngine
@@ -435,16 +462,15 @@ class World:
     def run_to(self, until_tick: float) -> None:
         """Drain the event stream up to and including ``until_tick``.
 
-        Pulls events from ``self.stream`` and dispatches each via
-        ``processor.process_event``. Triggered (threshold) events collected
-        by the processor are drained but not re-enqueued onto the stream —
-        matching Phase 1 behavior where threshold events were published to
-        the bus (which has no subscribers today) rather than replayed as
-        discrete events. See comment below.
+        Non-scheduled events (scenario, GDELT, cascade, threshold,
+        hypothetical) are persisted as Kuzu Event nodes BEFORE dispatch
+        so ConsequenceEngine can write AFFECTS edges pointing from them.
+        Scheduled events (heartbeat replacements) continue to use the
+        batched persistence path for performance.
 
-        Every processed event is buffered for batched Kuzu Event-node
-        persistence. Buffer flushes when it reaches the threshold or at
-        the end of the run.
+        Triggered (threshold) events collected by the processor are
+        drained but not re-enqueued onto the stream — matching Phase 2
+        behavior. Phase 6 will route them somewhere useful.
         """
         from aisim.engine.graph_cache import GraphCache
 
@@ -453,18 +479,31 @@ class World:
             if event is None:
                 break
 
-            # Buffer for batched Kuzu Event-node persistence.
-            self._event_persist_buffer.append({
-                "event_type": event.event_type,
-                "tick": float(event.time),
-                "severity": str(event.payload.get("severity", "")),
-                "source_eid": int(event.source) if event.source else 0,
-                "target_eid": event.target,
-                "origin": event.origin,
-                "payload": self._serialize_payload(event.payload),
-            })
-            if len(self._event_persist_buffer) >= self._event_persist_flush_threshold:
-                self._flush_event_buffer()
+            if event.origin != "scheduled":
+                # Persist immediately and assign event_id so
+                # ConsequenceEngine can attach AFFECTS edges.
+                event.event_id = self.graph.create_event(
+                    event_type=event.event_type,
+                    tick=float(event.time),
+                    severity=str(event.payload.get("severity", "")),
+                    source_eid=int(event.source) if event.source else 0,
+                    target_eid=event.target,
+                    origin=event.origin,
+                    payload=self._serialize_payload(event.payload),
+                )
+            else:
+                # Scheduled events: batched persistence path for performance.
+                self._event_persist_buffer.append({
+                    "event_type": event.event_type,
+                    "tick": float(event.time),
+                    "severity": str(event.payload.get("severity", "")),
+                    "source_eid": int(event.source) if event.source else 0,
+                    "target_eid": event.target,
+                    "origin": event.origin,
+                    "payload": self._serialize_payload(event.payload),
+                })
+                if len(self._event_persist_buffer) >= self._event_persist_flush_threshold:
+                    self._flush_event_buffer()
 
             graph_view = GraphCache(self.graph)
             changes = self.processor.process_event(
@@ -487,14 +526,11 @@ class World:
                 else:
                     self._print_changes(event.time, changes, event=event)
 
-            # Triggered (threshold) events are published to self.bus inside
-            # process_event → publish calls; do not re-enqueue them onto the
-            # stream. This matches the Phase 1 behavior where threshold
-            # events only reached bus subscribers (currently none), avoiding
-            # runaway cascades that would otherwise explode the event queue.
+            # Drain-and-drop triggered events (Phase 2 semantics preserved;
+            # Phase 6 will route them somewhere useful).
             self.processor.take_pending_triggered()
 
-        # Flush remaining buffered events at loop end.
+        # Flush remaining buffered scheduled events at loop end.
         self._flush_event_buffer()
 
     def _flush_event_buffer(self) -> None:

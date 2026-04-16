@@ -365,6 +365,54 @@ class EconomicsDomain:
 
         return changes
 
+    def compute_cascade_effect(
+        self,
+        entity_eid: int,
+        path: list[tuple[str, dict]],
+        attenuation: float,
+        event: "SimEvent",
+        world: "WorldState",
+    ) -> list["AttributeEffect"]:
+        """Compute cascade effects for an entity reached via `path`.
+
+        MVP: handles TRADES_WITH-only paths for sanction-like and
+        trade_war-like events. Produces a negative Economy.gdp effect
+        proportional to attenuation × severity. Returns [] for paths that
+        don't contain TRADES_WITH or for events that aren't economic shocks.
+        """
+        from aisim.engine.consequence_map import AttributeEffect
+
+        edge_types = [et for et, _ in path]
+        if "TRADES_WITH" not in edge_types:
+            return []
+
+        # Only economic-shock events trigger economics cascades for now.
+        shock_events = {"sanction_imposed", "trade_war", "tariff_imposed",
+                        "trade_deal_signed"}
+        if event.event_type not in shock_events:
+            return []
+
+        severity_map = {"light": -0.02, "moderate": -0.05, "heavy": -0.10}
+        severity = event.payload.get("severity", "moderate")
+        base = severity_map.get(severity, -0.05)
+        if event.event_type == "trade_deal_signed":
+            base = abs(base) * 0.3  # cooperation: positive, half magnitude
+
+        depth = len(path)
+        horizon = "immediate" if depth <= 1 else "medium" if depth == 2 else "long"
+
+        econ = world.get_component(entity_eid, Economy)
+        if econ is None:
+            return []
+
+        delta_gdp = base * attenuation
+        return [
+            AttributeEffect(
+                component="Economy", field="gdp",
+                delta=delta_gdp, horizon=horizon,
+            ),
+        ]
+
     def check_thresholds(self, world: WorldState, current_time: float = 0.0) -> list[SimEvent]:
         events: list[SimEvent] = []
         for eid, (econ,) in world.get_entities_with(Economy):

@@ -126,3 +126,85 @@ def test_check_thresholds_no_crisis():
     domain = EconomicsDomain()
     events = domain.check_thresholds(ws)
     assert events == []
+
+
+def test_economics_compute_cascade_effect_trades_with_depth_1():
+    """A 1-hop TRADES_WITH path returns an Economy.gdp AttributeEffect."""
+    from aisim.domains.economics import EconomicsDomain
+    from aisim.engine.event_bus import SimEvent
+
+    ws, usa, russia = _make_world_with_two_nations()
+    domain = EconomicsDomain()
+    event = SimEvent(
+        time=30.0, priority=1, event_type="sanction_imposed",
+        source=usa, target=russia, payload={"severity": "heavy"},
+        caused_by=[], origin="scenario",
+    )
+    effects = domain.compute_cascade_effect(
+        entity_eid=russia,
+        path=[("TRADES_WITH", {"weight": 0.3, "volume": 30e9})],
+        attenuation=0.3,
+        event=event,
+        world=ws,
+    )
+    # At least one Economy.gdp effect; sign is negative (sanction dampens partner)
+    gdp_effects = [e for e in effects
+                   if e.component == "Economy" and e.field == "gdp"]
+    assert len(gdp_effects) >= 1
+    assert gdp_effects[0].delta < 0
+    assert gdp_effects[0].horizon in {"immediate", "medium", "long"}
+
+
+def test_economics_compute_cascade_effect_depth_2_attenuates():
+    """A 2-hop path produces a smaller effect than a 1-hop."""
+    from aisim.domains.economics import EconomicsDomain
+    from aisim.engine.event_bus import SimEvent
+
+    ws, usa, russia = _make_world_with_two_nations()
+    domain = EconomicsDomain()
+    event = SimEvent(
+        time=30.0, priority=1, event_type="sanction_imposed",
+        source=usa, target=russia, payload={"severity": "heavy"},
+        caused_by=[], origin="scenario",
+    )
+    shallow = domain.compute_cascade_effect(
+        entity_eid=russia,
+        path=[("TRADES_WITH", {"weight": 0.3})],
+        attenuation=0.3,
+        event=event,
+        world=ws,
+    )
+    deep = domain.compute_cascade_effect(
+        entity_eid=russia,
+        path=[("TRADES_WITH", {"weight": 0.3}),
+              ("TRADES_WITH", {"weight": 0.3})],
+        attenuation=0.09,  # 0.3 * 0.3
+        event=event,
+        world=ws,
+    )
+    shallow_gdp = abs(next(e for e in shallow
+                           if e.component == "Economy" and e.field == "gdp").delta)
+    deep_gdp = abs(next(e for e in deep
+                        if e.component == "Economy" and e.field == "gdp").delta)
+    assert deep_gdp < shallow_gdp
+
+
+def test_economics_compute_cascade_effect_non_trades_path_is_noop():
+    """A path without TRADES_WITH returns no economics effects."""
+    from aisim.domains.economics import EconomicsDomain
+    from aisim.engine.event_bus import SimEvent
+
+    ws, _, russia = _make_world_with_two_nations()
+    domain = EconomicsDomain()
+    event = SimEvent(
+        time=30.0, priority=1, event_type="alliance_formed",
+        source=0, target=None, payload={}, caused_by=[], origin="scenario",
+    )
+    effects = domain.compute_cascade_effect(
+        entity_eid=russia,
+        path=[("CULTURAL_TIES", {"weight": 0.3})],
+        attenuation=0.3,
+        event=event,
+        world=ws,
+    )
+    assert effects == []

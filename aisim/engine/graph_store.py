@@ -87,6 +87,24 @@ class GraphStore:
             "contested BOOLEAN, shared_resources STRING, weight DOUBLE, "
             "created_tick DOUBLE)"
         )
+        self._conn.execute(
+            "CREATE REL TABLE IF NOT EXISTS AFFECTS("
+            "FROM Event TO Entity, "
+            "impact DOUBLE, component STRING, field STRING, "
+            "horizon STRING, confidence DOUBLE, "
+            "hop_depth INT16, path_signature STRING)"
+        )
+        self._conn.execute(
+            "CREATE REL TABLE IF NOT EXISTS MUTATES("
+            "FROM Event TO Entity, "
+            "edge_type STRING, other_eid INT64, field STRING, "
+            "old_value DOUBLE, new_value DOUBLE)"
+        )
+        self._conn.execute(
+            "CREATE REL TABLE IF NOT EXISTS TRIGGERS("
+            "FROM Event TO Event, "
+            "delay_ticks DOUBLE, probability DOUBLE, mechanism STRING)"
+        )
 
     def list_tables(self) -> list[str]:
         result = self._conn.execute("CALL show_tables() RETURN name")
@@ -724,6 +742,194 @@ class GraphStore:
                 "payload": row[6],
             }
         return None
+
+    # ------------------------------------------------------------------
+    # Causal edge writers (Phase 3)
+    # ------------------------------------------------------------------
+
+    def bulk_create_affects(self, rows: list[dict]) -> None:
+        """Batch-insert AFFECTS edges from Event to Entity via UNWIND.
+
+        Each row must have keys: event_id, target_eid, impact, component,
+        field, horizon, confidence, hop_depth, path_signature.
+        """
+        if not rows:
+            return
+        batch = [
+            {
+                "event_id": int(r["event_id"]),
+                "target_eid": int(r["target_eid"]),
+                "impact": float(r["impact"]),
+                "component": r["component"],
+                "field": r["field"],
+                "horizon": r["horizon"],
+                "confidence": float(r["confidence"]),
+                "hop_depth": int(r["hop_depth"]),
+                "path_signature": r["path_signature"],
+            }
+            for r in rows
+        ]
+        self._conn.execute(
+            "UNWIND $batch AS row "
+            "MATCH (e:Event), (x:Entity) "
+            "WHERE e.event_id = row.event_id AND x.eid = row.target_eid "
+            "CREATE (e)-[:AFFECTS {"
+            "impact: row.impact, component: row.component, field: row.field, "
+            "horizon: row.horizon, confidence: row.confidence, "
+            "hop_depth: CAST(row.hop_depth, 'INT16'), "
+            "path_signature: row.path_signature}]->(x)",
+            {"batch": batch},
+        )
+
+    def bulk_create_mutates(self, rows: list[dict]) -> None:
+        """Batch-insert MUTATES edges from Event to Entity."""
+        if not rows:
+            return
+        batch = [
+            {
+                "event_id": int(r["event_id"]),
+                "target_eid": int(r["target_eid"]),
+                "edge_type": r["edge_type"],
+                "other_eid": int(r["other_eid"]),
+                "field": r["field"],
+                "old_value": float(r["old_value"]),
+                "new_value": float(r["new_value"]),
+            }
+            for r in rows
+        ]
+        self._conn.execute(
+            "UNWIND $batch AS row "
+            "MATCH (e:Event), (x:Entity) "
+            "WHERE e.event_id = row.event_id AND x.eid = row.target_eid "
+            "CREATE (e)-[:MUTATES {"
+            "edge_type: row.edge_type, other_eid: row.other_eid, "
+            "field: row.field, "
+            "old_value: row.old_value, new_value: row.new_value}]->(x)",
+            {"batch": batch},
+        )
+
+    def bulk_create_triggers(self, rows: list[dict]) -> None:
+        """Batch-insert TRIGGERS edges Event -> Event."""
+        if not rows:
+            return
+        batch = [
+            {
+                "parent_event_id": int(r["parent_event_id"]),
+                "child_event_id": int(r["child_event_id"]),
+                "delay_ticks": float(r["delay_ticks"]),
+                "probability": float(r["probability"]),
+                "mechanism": r["mechanism"],
+            }
+            for r in rows
+        ]
+        self._conn.execute(
+            "UNWIND $batch AS row "
+            "MATCH (p:Event), (c:Event) "
+            "WHERE p.event_id = row.parent_event_id "
+            "AND c.event_id = row.child_event_id "
+            "CREATE (p)-[:TRIGGERS {"
+            "delay_ticks: row.delay_ticks, probability: row.probability, "
+            "mechanism: row.mechanism}]->(c)",
+            {"batch": batch},
+        )
+
+    # ------------------------------------------------------------------
+    # Phase 3 Task 2: cascade_query
+    # ------------------------------------------------------------------
+
+    def cascade_query(
+        self,
+        origin_eid: int,
+        max_depth: int,
+        min_weight: float,
+        edge_type_filter: list[str] | None = None,
+    ) -> list[dict]:
+        """Variable-length Cypher traversal from origin_eid outward.
+
+        Returns one result per (affected_eid, path) pair with keys:
+          - affected_eid: int            the entity at the end of the path
+          - rel_types: list[str]         edge labels along the path
+          - weights: list[float]         edge weights along the path
+          - node_chain: list[int]        entity IDs along the path (including origin)
+          - depth: int                   path length (== len(rel_types))
+
+        Kuzu requires max_depth to be a literal integer in the query text.
+
+        edge_type_filter: if provided, only traverse these edge types.
+            e.g. ["TRADES_WITH", "SUPPLIES"]. Reduces combinatorial
+            explosion on dense structural subgraphs (e.g. ALLIED_WITH).
+            None = traverse all edge types (default; use sparingly on
+            real-scale graphs). An empty list returns no paths
+            (interpreted as "no edge types wanted").
+        """
+        if max_depth <= 0:
+            return []
+        max_depth = int(max_depth)
+        if max_depth > 10:
+            max_depth = 10
+
+        # Kuzu relationship-label filter in variable-length pattern:
+        # -[rels:TYPE1|TYPE2* 1..N (r, n | WHERE r.weight > $mw)]->
+        if edge_type_filter is not None:
+            # Validate: only allow known edge types to prevent injection
+            # (although the input is from PathClassifier's table, so it
+            # should be safe — defense in depth).
+            safe_types = [t for t in edge_type_filter if t.replace("_", "").isalnum()]
+            if not safe_types:
+                return []
+            label_clause = ":" + "|".join(safe_types)
+        else:
+            label_clause = ""
+
+        q = (
+            f"MATCH path = (origin:Entity)"
+            f"-[rels{label_clause}* 1..{max_depth} "
+            f"(r, n | WHERE r.weight > $mw)]->"
+            f"(affected:Entity) "
+            f"WHERE origin.eid = $oid "
+            f"RETURN affected.eid AS affected_eid, "
+            f"       rels(path) AS rel_list, "
+            f"       nodes(path) AS node_list, "
+            f"       length(path) AS depth"
+        )
+        result = self._conn.execute(q, {"oid": int(origin_eid),
+                                         "mw": float(min_weight)})
+        paths: list[dict] = []
+        while result.has_next():
+            row = result.get_next()
+            affected_eid, rel_list, node_list, depth = row
+            rel_types: list[str] = []
+            weights: list[float] = []
+            for r in rel_list:
+                rel_types.append(self._extract_rel_label(r))
+                weights.append(self._extract_rel_property(r, "weight", 0.0))
+            node_chain: list[int] = [self._extract_node_eid(n) for n in node_list]
+            paths.append({
+                "affected_eid": int(affected_eid),
+                "rel_types": rel_types,
+                "weights": weights,
+                "node_chain": node_chain,
+                "depth": int(depth),
+            })
+        return paths
+
+    @staticmethod
+    def _extract_rel_label(rel) -> str:
+        if isinstance(rel, dict):
+            return rel.get("_label") or rel.get("label") or ""
+        return getattr(rel, "label", "") or getattr(rel, "_label", "")
+
+    @staticmethod
+    def _extract_rel_property(rel, key: str, default):
+        if isinstance(rel, dict):
+            return rel.get(key, default)
+        return getattr(rel, key, default)
+
+    @staticmethod
+    def _extract_node_eid(node) -> int:
+        if isinstance(node, dict):
+            return int(node.get("eid", 0))
+        return int(getattr(node, "eid", 0))
 
     # ------------------------------------------------------------------
     # Task 6: Sync Verification
