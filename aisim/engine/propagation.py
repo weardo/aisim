@@ -154,6 +154,93 @@ class TickProcessor:
         self._update_last_solved(current_time, domain_name=domain.name)
         return changes
 
+    def process_event(
+        self,
+        event: SimEvent,
+        graph_view,          # GraphCache
+        dispatcher,          # ScheduledEventDispatcher
+        current_time: float,
+    ) -> list[StateChange]:
+        """Dispatch a single event.
+
+        Routes by `event.origin`:
+          - "scheduled" events go through ScheduledEventDispatcher, which
+            calls the relevant domain's update_continuous.
+          - All other origins go through the existing handle_event path
+            on all subscribed domains.
+
+        After dispatch:
+          - DuckDB continuous rules are evaluated (once per tick — deduped
+            via self._last_rules_tick).
+          - Bounds are enforced on all registered component types.
+          - Domain check_thresholds is called to emit triggered events.
+            Triggered events are NOT enqueued here — the caller (World) is
+            responsible for re-enqueueing them into the EventStream.
+
+        Returns the list of StateChanges produced by dispatch + bounds.
+        """
+        all_changes: list[StateChange] = []
+
+        if event.origin == "scheduled":
+            all_changes.extend(dispatcher.handle(event, self.world, graph_view))
+        else:
+            for domain in self.domains:
+                if event.event_type in self._get_subscriptions(domain):
+                    changes = self._dispatch_handle_event(domain, event, graph_view)
+                    for c in changes:
+                        c.tick = current_time
+                    all_changes.extend(changes)
+            if self.rule_engine:
+                rule_event_changes = self.rule_engine.process_event(event, self.world)
+                for c in rule_event_changes:
+                    c.tick = current_time
+                all_changes.extend(rule_event_changes)
+
+        # DuckDB continuous rules — run at most once per tick
+        if self.rule_engine and current_time != self._last_rules_tick:
+            self._last_rules_tick = current_time
+            rule_changes = self.rule_engine.process_continuous_rules(
+                self.world, dt=1.0, current_time=current_time,
+            )
+            for c in rule_changes:
+                c.tick = current_time
+            all_changes.extend(rule_changes)
+
+        # Bounds enforcement
+        all_changes.extend(self._enforce_all_bounds(current_time))
+
+        # Threshold events — collect but don't enqueue; caller (World)
+        # inserts them into the EventStream via take_pending_triggered().
+        self._pending_triggered: list[SimEvent] = []
+        for domain in self.domains:
+            new_events = self._dispatch_check_thresholds(
+                domain, current_time, graph_view,
+            )
+            for evt in new_events:
+                evt.time = current_time + 1.0
+                if not evt.origin:
+                    evt.origin = "threshold"
+                self._pending_triggered.append(evt)
+
+        if self.rule_engine:
+            rule_events = self.rule_engine.check_thresholds(self.world, current_time)
+            for evt in rule_events:
+                evt.time = current_time + 1.0
+                if not evt.origin:
+                    evt.origin = "threshold"
+                self._pending_triggered.append(evt)
+
+        self._update_last_solved(current_time)
+        return all_changes
+
+    def take_pending_triggered(self) -> list[SimEvent]:
+        """Return and clear triggered events collected by the most recent
+        process_event call. Caller (World) enqueues these into the EventStream.
+        """
+        events = getattr(self, "_pending_triggered", [])
+        self._pending_triggered = []
+        return events
+
     def last_solved_at(self, domain_name: str) -> float | None:
         return self._last_domain_solve.get(domain_name)
 
