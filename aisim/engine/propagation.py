@@ -211,8 +211,26 @@ class TickProcessor:
 
         # Threshold events — collect but don't enqueue; caller (World)
         # inserts them into the EventStream via take_pending_triggered().
+        #
+        # For scheduled events, only check thresholds on the target domain
+        # (matching old _handle_heartbeat behavior). For other events, check
+        # all domains (matching old process_tick behavior).
         self._pending_triggered: list[SimEvent] = []
-        for domain in self.domains:
+        if event.origin == "scheduled":
+            from aisim.engine.scheduled_dispatcher import SCHEDULED_ROUTES
+            route = SCHEDULED_ROUTES.get(event.event_type)
+            target_domains: list[Domain] = []
+            if route is not None:
+                target = next(
+                    (d for d in self.domains if d.name == route.domain_name),
+                    None,
+                )
+                if target is not None:
+                    target_domains = [target]
+        else:
+            target_domains = list(self.domains)
+
+        for domain in target_domains:
             new_events = self._dispatch_check_thresholds(
                 domain, current_time, graph_view,
             )
@@ -222,7 +240,7 @@ class TickProcessor:
                     evt.origin = "threshold"
                 self._pending_triggered.append(evt)
 
-        if self.rule_engine:
+        if self.rule_engine and event.origin != "scheduled":
             rule_events = self.rule_engine.check_thresholds(self.world, current_time)
             for evt in rule_events:
                 evt.time = current_time + 1.0
@@ -230,7 +248,7 @@ class TickProcessor:
                     evt.origin = "threshold"
                 self._pending_triggered.append(evt)
 
-        self._update_last_solved(current_time)
+        self._update_last_solved(current_time, domain_name=target_domains[0].name if len(target_domains) == 1 else None)
         return all_changes
 
     def take_pending_triggered(self) -> list[SimEvent]:
