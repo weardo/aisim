@@ -1114,6 +1114,25 @@ class GraphStore:
         return rows
 
     # ------------------------------------------------------------------
+    # Phase 4 Task 4: TemporalGraphView factory
+    # ------------------------------------------------------------------
+
+    def state_at(self, tick: float, checkpoint_dir: str) -> "GraphStore":
+        """Return a fresh, self-cleaning GraphStore that reconstructs the
+        state of this graph at the given past tick.
+
+        Uses the nearest checkpoint <= tick (from `checkpoint_dir`) as a
+        starting point, then replays this graph's mutation log forward
+        from (checkpoint_tick, tick].
+
+        The returned GraphStore owns its own TemporaryDirectory, so cleanup
+        happens automatically on GC / process exit. Callers can also call
+        `.close()` explicitly for determinism.
+        """
+        from aisim.engine.temporal_view import build_temporal_view
+        return build_temporal_view(self, tick, checkpoint_dir)
+
+    # ------------------------------------------------------------------
     # Phase 3 Task 2: cascade_query
     # ------------------------------------------------------------------
 
