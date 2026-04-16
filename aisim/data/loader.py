@@ -265,9 +265,9 @@ def load_trade_edges(
 ) -> int:
     """Read trade.csv and insert bidirectional TRADES_WITH edges.
 
-    Returns the number of edges created.
+    Returns the number of edges created. Uses bulk UNWIND insert for speed.
     """
-    edges = 0
+    batch: list[dict] = []
     with open(path) as f:
         for row in csv.DictReader(f):
             try:
@@ -278,10 +278,9 @@ def load_trade_edges(
             volume = float(row["volume"])
             tariff_rate = float(row["tariff_rate"])
             dependency_score = float(row["dependency_score"])
-            # Annualize and attenuate — matches the old DependencyGraph weighting.
             weight = dependency_score / 3650.0
             sectors = row.get("sectors", "") or ""
-            props = {
+            common = {
                 "volume": volume,
                 "tariff_rate": tariff_rate,
                 "dependency_score": dependency_score,
@@ -291,10 +290,10 @@ def load_trade_edges(
                 "created_tick": 0.0,
                 "updated_tick": 0.0,
             }
-            graph.add_edge("TRADES_WITH", a_id, b_id, props)
-            graph.add_edge("TRADES_WITH", b_id, a_id, props)
-            edges += 2
-    return edges
+            batch.append({"src": a_id, "tgt": b_id, **common})
+            batch.append({"src": b_id, "tgt": a_id, **common})
+    graph.bulk_add_edges("TRADES_WITH", batch)
+    return len(batch)
 
 
 def load_alliance_edges(
@@ -305,9 +304,9 @@ def load_alliance_edges(
     """Read alliances.csv and insert pairwise ALLIED_WITH edges.
 
     For each alliance, every ordered pair of members gets an ALLIED_WITH edge.
-    Returns the number of edges created.
+    Returns the number of edges created. Uses bulk UNWIND insert for speed.
     """
-    edges = 0
+    batch: list[dict] = []
     with open(path) as f:
         for row in csv.DictReader(f):
             member_names = row["members"].split(";")
@@ -320,21 +319,21 @@ def load_alliance_edges(
             alliance_type = row["type"]
             strength = float(row["strength"])
             binding = row["binding"].lower() == "true"
+            common = {
+                "alliance_type": alliance_type,
+                "strength": strength,
+                "binding": binding,
+                "weight": strength,
+                "created_tick": 0.0,
+                "updated_tick": 0.0,
+            }
             for a_id in member_ids:
                 for b_id in member_ids:
                     if a_id == b_id:
                         continue
-                    props = {
-                        "alliance_type": alliance_type,
-                        "strength": strength,
-                        "binding": binding,
-                        "weight": strength,
-                        "created_tick": 0.0,
-                        "updated_tick": 0.0,
-                    }
-                    graph.add_edge("ALLIED_WITH", a_id, b_id, props)
-                    edges += 1
-    return edges
+                    batch.append({"src": a_id, "tgt": b_id, **common})
+    graph.bulk_add_edges("ALLIED_WITH", batch)
+    return len(batch)
 
 
 def load_history_edges(
@@ -344,9 +343,10 @@ def load_history_edges(
 ) -> int:
     """Read history.csv and insert RIVALS (immutable) + CULTURAL_TIES edges.
 
-    Returns the number of edges created.
+    Returns the number of edges created. Uses bulk UNWIND insert for speed.
     """
-    edges = 0
+    rivals_batch: list[dict] = []
+    cultural_batch: list[dict] = []
     with open(path) as f:
         for row in csv.DictReader(f):
             try:
@@ -356,7 +356,6 @@ def load_history_edges(
 
             bloc = row.get("civilizational_bloc", "") or ""
 
-            # Grievances → immutable RIVALS edges
             if row.get("grievances"):
                 for pair in row["grievances"].split(";"):
                     parts = pair.split(":")
@@ -367,17 +366,13 @@ def load_history_edges(
                     except KeyError:
                         continue
                     tension = float(parts[1])
-                    props = {
-                        "tension": tension,
-                        "weight": tension,
+                    rivals_batch.append({
+                        "src": src_id, "tgt": tgt_id,
+                        "tension": tension, "weight": tension,
                         "immutable": True,
-                        "created_tick": 0.0,
-                        "updated_tick": 0.0,
-                    }
-                    graph.add_edge("RIVALS", src_id, tgt_id, props)
-                    edges += 1
+                        "created_tick": 0.0, "updated_tick": 0.0,
+                    })
 
-            # Cultural ties → CULTURAL_TIES edges
             if row.get("cultural_ties"):
                 for pair in row["cultural_ties"].split(";"):
                     parts = pair.split(":")
@@ -388,12 +383,11 @@ def load_history_edges(
                     except KeyError:
                         continue
                     affinity = float(parts[1])
-                    props = {
-                        "affinity": affinity,
-                        "bloc": bloc,
-                        "weight": affinity,
-                        "created_tick": 0.0,
-                    }
-                    graph.add_edge("CULTURAL_TIES", src_id, tgt_id, props)
-                    edges += 1
-    return edges
+                    cultural_batch.append({
+                        "src": src_id, "tgt": tgt_id,
+                        "affinity": affinity, "bloc": bloc,
+                        "weight": affinity, "created_tick": 0.0,
+                    })
+    graph.bulk_add_edges("RIVALS", rivals_batch)
+    graph.bulk_add_edges("CULTURAL_TIES", cultural_batch)
+    return len(rivals_batch) + len(cultural_batch)
