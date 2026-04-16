@@ -135,3 +135,46 @@ def test_process_event_enforces_bounds():
     changes = proc.process_event(event, GraphCache(graph), disp, current_time=1.0)
     clamps = [c for c in changes if c.trigger == "bounds:clamped"]
     assert len(clamps) > 0
+
+
+def test_process_event_runs_consequence_engine_for_discrete_events():
+    """A discrete event with event_id produces cascade-driven StateChanges."""
+    import tempfile
+    from aisim.engine.consequence_engine import ConsequenceEngine
+    from aisim.engine.graph_cache import GraphCache
+    from aisim.engine.scheduled_dispatcher import ScheduledEventDispatcher
+
+    ws, graph, bus, domain, usa, russia = _make_test_world()
+    # Add a third nation + chained edge so cascade has somewhere to go
+    from aisim.components.economy import Economy
+    china = ws.create_entity(Economy(
+        gdp=18e12, inflation=0.02, unemployment=0.03,
+        trade_balance=600e9, debt_to_gdp=0.7,
+    ))
+    graph.add_entity(china, "china", "nation")
+    graph.add_edge("TRADES_WITH", russia, china, {
+        "volume": 100e9, "tariff_rate": 0.0, "dependency_score": 0.3,
+        "weight": 0.3, "transfer_fn": "linear_dampened",
+        "sectors": "", "created_tick": 0.0, "updated_tick": 0.0,
+    })
+    name_of = {usa: "usa", russia: "russia", china: "china"}
+    engine = ConsequenceEngine(
+        domains=[domain],
+        entity_name_lookup=lambda e: name_of.get(e, "?"),
+    )
+    proc = TickProcessor(world=ws, graph=graph, bus=bus, domains=[domain],
+                          consequence_engine=engine)
+    ev_id = graph.create_event(
+        event_type="sanction_imposed", tick=30.0, severity="heavy",
+        source_eid=usa, target_eid=russia, origin="scenario", payload="{}",
+    )
+    event = SimEvent(
+        time=30.0, priority=1, event_type="sanction_imposed",
+        source=usa, target=russia, payload={"severity": "heavy"},
+        caused_by=[], origin="scenario", event_id=ev_id,
+    )
+    changes = proc.process_event(event, GraphCache(graph),
+                                  ScheduledEventDispatcher([domain]),
+                                  current_time=30.0)
+    cascade_changes = [c for c in changes if c.trigger.startswith("cascade:")]
+    assert len(cascade_changes) >= 1

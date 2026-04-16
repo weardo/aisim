@@ -50,8 +50,14 @@ register_bounds(Finance, FINANCE_BOUNDS)
 class TickProcessor:
     """Orchestrates the 3-phase tick: discrete -> continuous -> resolution."""
 
-    def __init__(self, world: WorldState, graph: GraphStore,
-                 bus: EventBus, domains: list[Domain]) -> None:
+    def __init__(
+        self,
+        world: WorldState,
+        graph: GraphStore,
+        bus: EventBus,
+        domains: list[Domain],
+        consequence_engine=None,  # ConsequenceEngine | None
+    ) -> None:
         self.world = world
         self.graph = graph
         self.bus = bus
@@ -60,6 +66,7 @@ class TickProcessor:
         self._last_domain_solve: dict[str, float] = {}
         self.rule_engine = None  # set by World after creation
         self._last_rules_tick: float = -1.0  # prevents duplicate rule runs per time step
+        self.consequence_engine = consequence_engine
 
     def process_tick(self, event: SimEvent, current_time: float) -> list[StateChange]:
         all_changes: list[StateChange] = []
@@ -195,6 +202,31 @@ class TickProcessor:
                 for c in rule_event_changes:
                     c.tick = current_time
                 all_changes.extend(rule_event_changes)
+
+        # Phase 3: cascade discovery for non-scheduled events.
+        # Requires event.event_id to be set (World persists the Event node
+        # before calling process_event for non-scheduled events).
+        if (
+            self.consequence_engine is not None
+            and event.origin != "scheduled"
+            and event.event_id is not None
+        ):
+            cmap = self.consequence_engine.process(
+                event=event, graph=graph_view, world=self.world,
+            )
+            from aisim.engine.event_bus import StateChange
+            for c in cmap.consequences:
+                all_changes.append(StateChange(
+                    tick=current_time,
+                    entity_id=c.entity_eid,
+                    component=c.component,
+                    field=c.field,
+                    old_value=None,
+                    new_value=c.impact,
+                    domain=",".join(c.domains_involved),
+                    trigger=f"cascade:depth={c.hop_depth}:conf={c.confidence:.2f}",
+                    caused_by=[str(event.event_id)],
+                ))
 
         # DuckDB continuous rules — run at most once per tick
         if self.rule_engine and current_time != self._last_rules_tick:
