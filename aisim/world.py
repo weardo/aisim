@@ -203,7 +203,7 @@ class World:
 
         tf_path = os.path.join(base, "..", "transfer_functions.yaml")
         if os.path.exists(tf_path):
-            from aisim.engine.graph import load_transfer_functions_from_config
+            from aisim.engine.transfer_functions import load_transfer_functions_from_config
             load_transfer_functions_from_config(tf_path)
 
         nations_path = os.path.join(base, "nations.csv")

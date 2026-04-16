@@ -17,7 +17,6 @@ from aisim.components.finance import Finance
 from aisim.components.demographics import Demographics
 from aisim.components.energy import Energy
 from aisim.components.technology import Technology
-from aisim.components.diplomacy import Diplomacy
 from aisim.world import World
 
 
@@ -84,10 +83,10 @@ def run_and_capture(scenario_path: str, ticks: int = 365,
             if tech:
                 series[name]["innovation"].append(tech.innovation_index)
 
-            diplo = world.state.get_component(eid, Diplomacy)
-            if diplo:
-                tensions = list(diplo.diplomatic_tension.values())
-                series[name]["max_tension"].append(max(tensions) if tensions else 0)
+            # Max tension pulled from RIVALS edges in the graph
+            tensions_map = world.graph.get_all_tensions(eid)
+            tensions = list(tensions_map.values())
+            series[name]["max_tension"].append(max(tensions) if tensions else 0)
 
     # Capture at day 0
     snapshot(0.0)

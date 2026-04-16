@@ -13,7 +13,7 @@ from aisim.components.regulatory import Regulatory
 from aisim.components.demographics import Demographics
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent, StateChange
-from aisim.engine.graph import TRANSFER_FUNCTIONS
+from aisim.engine.transfer_functions import TRANSFER_FUNCTIONS
 
 if TYPE_CHECKING:
     from aisim.engine.graph_store import GraphStore

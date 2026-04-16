@@ -5,7 +5,7 @@ from aisim.components.economy import Economy
 from aisim.components.regulatory import Regulatory
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent, StateChange
-from aisim.engine.graph import DependencyGraph
+from aisim.engine.graph_store import GraphStore
 
 
 class CorporateDomain:

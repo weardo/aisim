@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from aisim.components.economy import Economy
-from aisim.components.diplomacy import Diplomacy
 from aisim.components.behavior import BehaviorProfile
 from aisim.components.military import Military
 from aisim.components.demographics import Demographics
@@ -31,7 +30,7 @@ class EntityResult:
     def field(self, path: str) -> Any:
         comp_name, field_name = path.split(".", 1)
         comp_map = {
-            "economy": Economy, "diplomacy": Diplomacy, "behavior": BehaviorProfile,
+            "economy": Economy, "behavior": BehaviorProfile,
             "military": Military, "demographics": Demographics, "technology": Technology,
             "energy": Energy, "climate": Climate, "social": Social,
             "media": Media, "regulatory": Regulatory, "finance": Finance,

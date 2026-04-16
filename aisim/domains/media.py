@@ -4,7 +4,7 @@ from aisim.components.media import Media
 from aisim.components.social import Social
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent, StateChange
-from aisim.engine.graph import DependencyGraph
+from aisim.engine.graph_store import GraphStore
 
 
 class MediaDomain:
@@ -113,7 +113,7 @@ class MediaDomain:
 
         return changes
 
-    def update_continuous(self, world: WorldState, dt: float, graph: DependencyGraph) -> list[StateChange]:
+    def update_continuous(self, world: WorldState, dt: float, graph: GraphStore) -> list[StateChange]:
         changes: list[StateChange] = []
 
         for eid, (media,) in world.get_entities_with(Media):

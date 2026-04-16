@@ -4,7 +4,7 @@ from aisim.components.finance import Finance
 from aisim.components.economy import Economy
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent, StateChange
-from aisim.engine.graph import DependencyGraph
+from aisim.engine.graph_store import GraphStore
 
 
 class FinanceDomain:
@@ -75,7 +75,7 @@ class FinanceDomain:
 
         return changes
 
-    def update_continuous(self, world: WorldState, dt: float, graph: DependencyGraph) -> list[StateChange]:
+    def update_continuous(self, world: WorldState, dt: float, graph: GraphStore) -> list[StateChange]:
         changes: list[StateChange] = []
 
         for eid, (fin,) in world.get_entities_with(Finance):

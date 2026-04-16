@@ -14,7 +14,6 @@ from aisim.components.media import Media
 from aisim.components.regulatory import Regulatory
 from aisim.components.finance import Finance
 from aisim.components.military import Military
-from aisim.components.relationships import Alliance, TradeRelationship
 from aisim.components.technology import Technology
 from aisim.components.history import HistoricalContext
 from aisim.engine.ecs import EntityRegistry, WorldState
@@ -34,46 +33,6 @@ def load_nations(path: str, registry: EntityRegistry, world: WorldState) -> list
                     unemployment=float(row["unemployment"]),
                     trade_balance=float(row["trade_balance"]),
                     debt_to_gdp=float(row["debt_to_gdp"]),
-                ),
-                entity_id=eid,
-            )
-            entity_ids.append(eid)
-    return entity_ids
-
-
-def load_trade(path: str, registry: EntityRegistry, world: WorldState) -> list[int]:
-    entity_ids = []
-    with open(path) as f:
-        for row in csv.DictReader(f):
-            a_id = registry.id_of(row["party_a"])
-            b_id = registry.id_of(row["party_b"])
-            name = f"{row['party_a']}_{row['party_b']}_trade"
-            eid = registry.register(name)
-            world.create_entity(
-                TradeRelationship(
-                    parties=[a_id, b_id], volume=float(row["volume"]),
-                    tariff_rate=float(row["tariff_rate"]),
-                    dependency_score=float(row["dependency_score"]),
-                ),
-                entity_id=eid,
-            )
-            entity_ids.append(eid)
-    return entity_ids
-
-
-def load_alliances(path: str, registry: EntityRegistry, world: WorldState) -> list[int]:
-    entity_ids = []
-    with open(path) as f:
-        for row in csv.DictReader(f):
-            member_names = row["members"].split(";")
-            member_ids = [registry.id_of(n) for n in member_names]
-            name = f"{'_'.join(member_names)}_{row['type']}_alliance"
-            eid = registry.register(name)
-            world.create_entity(
-                Alliance(
-                    members=member_ids, alliance_type=row["type"],
-                    strength=float(row["strength"]),
-                    binding=row["binding"].lower() == "true",
                 ),
                 entity_id=eid,
             )
