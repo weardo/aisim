@@ -555,3 +555,77 @@ def test_bulk_create_triggers(store):
     row = result.get_next()
     assert row[0] == 0.6
     assert row[1] == "cascade"
+
+
+# ------------------------------------------------------------------
+# Phase 3 Task 2: cascade_query
+# ------------------------------------------------------------------
+
+
+def test_cascade_query_depth_1(store_with_entities):
+    """Single-hop cascade returns direct neighbors."""
+    s = store_with_entities
+    s.add_edge("TRADES_WITH", 1, 2, {
+        "volume": 500.0, "tariff_rate": 0.0, "dependency_score": 0.3,
+        "weight": 0.3, "transfer_fn": "linear_dampened",
+        "sectors": "", "created_tick": 0.0, "updated_tick": 0.0,
+    })
+    paths = s.cascade_query(origin_eid=1, max_depth=1, min_weight=0.05)
+    assert len(paths) == 1
+    p = paths[0]
+    assert p["affected_eid"] == 2
+    assert p["depth"] == 1
+    assert p["rel_types"] == ["TRADES_WITH"]
+    assert p["weights"] == [pytest.approx(0.3)]
+
+
+def test_cascade_query_depth_2(store_with_entities):
+    """Two-hop cascade follows chained edges."""
+    s = store_with_entities
+    s.add_edge("TRADES_WITH", 1, 2, {
+        "volume": 500.0, "tariff_rate": 0.0, "dependency_score": 0.3,
+        "weight": 0.3, "transfer_fn": "linear_dampened",
+        "sectors": "", "created_tick": 0.0, "updated_tick": 0.0,
+    })
+    s.add_edge("TRADES_WITH", 2, 3, {
+        "volume": 100.0, "tariff_rate": 0.0, "dependency_score": 0.2,
+        "weight": 0.2, "transfer_fn": "linear_dampened",
+        "sectors": "", "created_tick": 0.0, "updated_tick": 0.0,
+    })
+    paths = s.cascade_query(origin_eid=1, max_depth=2, min_weight=0.05)
+    affected = {p["affected_eid"]: p for p in paths}
+    assert 2 in affected and affected[2]["depth"] == 1
+    assert 3 in affected and affected[3]["depth"] == 2
+    assert affected[3]["rel_types"] == ["TRADES_WITH", "TRADES_WITH"]
+
+
+def test_cascade_query_respects_min_weight(store_with_entities):
+    """Edges below min_weight are skipped."""
+    s = store_with_entities
+    s.add_edge("TRADES_WITH", 1, 2, {
+        "volume": 500.0, "tariff_rate": 0.0, "dependency_score": 0.01,
+        "weight": 0.02, "transfer_fn": "linear_dampened",
+        "sectors": "", "created_tick": 0.0, "updated_tick": 0.0,
+    })
+    paths = s.cascade_query(origin_eid=1, max_depth=1, min_weight=0.05)
+    assert paths == []
+
+
+def test_cascade_query_empty_origin(store_with_entities):
+    """An origin with no outgoing edges yields no paths."""
+    paths = store_with_entities.cascade_query(
+        origin_eid=1, max_depth=3, min_weight=0.0,
+    )
+    assert paths == []
+
+
+def test_cascade_query_depth_0_returns_empty(store_with_entities):
+    """max_depth=0 returns no paths (nothing to traverse)."""
+    s = store_with_entities
+    s.add_edge("TRADES_WITH", 1, 2, {
+        "volume": 500.0, "tariff_rate": 0.0, "dependency_score": 0.3,
+        "weight": 0.3, "transfer_fn": "linear_dampened",
+        "sectors": "", "created_tick": 0.0, "updated_tick": 0.0,
+    })
+    paths = s.cascade_query(origin_eid=1, max_depth=0, min_weight=0.05)
+    assert paths == []

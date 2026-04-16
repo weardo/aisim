@@ -834,6 +834,82 @@ class GraphStore:
         )
 
     # ------------------------------------------------------------------
+    # Phase 3 Task 2: cascade_query
+    # ------------------------------------------------------------------
+
+    def cascade_query(
+        self,
+        origin_eid: int,
+        max_depth: int,
+        min_weight: float,
+    ) -> list[dict]:
+        """Variable-length Cypher traversal from origin_eid outward.
+
+        Returns one result per (affected_eid, path) pair with keys:
+          - affected_eid: int            the entity at the end of the path
+          - rel_types: list[str]         edge labels along the path
+          - weights: list[float]         edge weights along the path
+          - node_chain: list[int]        entity IDs along the path (including origin)
+          - depth: int                   path length (== len(rel_types))
+
+        Kuzu requires max_depth to be a literal integer in the query text.
+        """
+        if max_depth <= 0:
+            return []
+        max_depth = int(max_depth)
+        if max_depth > 10:
+            max_depth = 10
+
+        q = (
+            f"MATCH path = (origin:Entity)"
+            f"-[rels* 1..{max_depth} (r, n | WHERE r.weight > $mw)]->"
+            f"(affected:Entity) "
+            f"WHERE origin.eid = $oid "
+            f"RETURN affected.eid AS affected_eid, "
+            f"       rels(path) AS rel_list, "
+            f"       nodes(path) AS node_list, "
+            f"       length(path) AS depth"
+        )
+        result = self._conn.execute(q, {"oid": int(origin_eid),
+                                         "mw": float(min_weight)})
+        paths: list[dict] = []
+        while result.has_next():
+            row = result.get_next()
+            affected_eid, rel_list, node_list, depth = row
+            rel_types: list[str] = []
+            weights: list[float] = []
+            for r in rel_list:
+                rel_types.append(self._extract_rel_label(r))
+                weights.append(self._extract_rel_property(r, "weight", 0.0))
+            node_chain: list[int] = [self._extract_node_eid(n) for n in node_list]
+            paths.append({
+                "affected_eid": int(affected_eid),
+                "rel_types": rel_types,
+                "weights": weights,
+                "node_chain": node_chain,
+                "depth": int(depth),
+            })
+        return paths
+
+    @staticmethod
+    def _extract_rel_label(rel) -> str:
+        if isinstance(rel, dict):
+            return rel.get("_label") or rel.get("label") or ""
+        return getattr(rel, "label", "") or getattr(rel, "_label", "")
+
+    @staticmethod
+    def _extract_rel_property(rel, key: str, default):
+        if isinstance(rel, dict):
+            return rel.get(key, default)
+        return getattr(rel, key, default)
+
+    @staticmethod
+    def _extract_node_eid(node) -> int:
+        if isinstance(node, dict):
+            return int(node.get("eid", 0))
+        return int(getattr(node, "eid", 0))
+
+    # ------------------------------------------------------------------
     # Task 6: Sync Verification
     # ------------------------------------------------------------------
 
