@@ -1,9 +1,16 @@
+from __future__ import annotations
+
+import tempfile
+
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent
-from aisim.engine.graph import DependencyGraph
+from aisim.engine.graph_store import GraphStore
 from aisim.components.economy import Economy
-from aisim.components.relationships import TradeRelationship
 from aisim.domains.economics import EconomicsDomain
+
+
+def _make_graph() -> GraphStore:
+    return GraphStore(tempfile.mkdtemp(prefix="aisim_test_graph_"))
 
 
 def _make_world_with_two_nations():
@@ -16,11 +23,7 @@ def _make_world_with_two_nations():
         Economy(gdp=1.9e12, inflation=0.06, unemployment=0.05,
                 trade_balance=100e9, debt_to_gdp=0.2),
     )
-    trade = ws.create_entity(
-        TradeRelationship(parties=[usa, russia], volume=30e9,
-                          tariff_rate=0.05, dependency_score=0.01),
-    )
-    return ws, usa, russia, trade
+    return ws, usa, russia
 
 
 def test_economics_domain_properties():
@@ -28,47 +31,90 @@ def test_economics_domain_properties():
     assert domain.name == "economics"
     assert domain.heartbeat_interval == 1.0
     assert Economy in domain.owns
-    assert TradeRelationship in domain.owns
+    assert "sanction_imposed" in domain.event_types
 
 
 def test_handle_sanction_reduces_trade_volume():
-    ws, usa, russia, trade = _make_world_with_two_nations()
+    ws, usa, russia = _make_world_with_two_nations()
     domain = EconomicsDomain()
+    graph = _make_graph()
+    graph.add_entity(usa, "usa", "nation")
+    graph.add_entity(russia, "russia", "nation")
+    props = {
+        "volume": 30e9,
+        "tariff_rate": 0.05,
+        "dependency_score": 0.3,
+        "weight": 0.0001,
+        "transfer_fn": "linear_dampened",
+        "sectors": "",
+        "created_tick": 0.0,
+        "updated_tick": 0.0,
+    }
+    graph.add_edge("TRADES_WITH", usa, russia, props)
+    graph.add_edge("TRADES_WITH", russia, usa, props)
+
     event = SimEvent(
         time=30.0, priority=1, event_type="sanction_imposed",
         source=usa, target=russia,
         payload={"severity": "heavy", "sectors": ["energy", "finance"]},
         caused_by=[],
     )
-    changes = domain.handle_event(event, ws)
+    changes = domain.handle_event(event, ws, graph=graph)
     assert len(changes) > 0
-    tr = ws.get_component(trade, TradeRelationship)
-    assert tr.volume < 30e9  # heavy = 80% reduction
+
+    edges = graph.get_edges_from(usa, "TRADES_WITH")
+    edge = next(e for e in edges if e["target_eid"] == russia)
+    assert edge["volume"] < 30e9  # heavy = 80% reduction
 
 
 def test_sanction_also_reduces_trade_balance():
-    ws, usa, russia, trade = _make_world_with_two_nations()
+    ws, usa, russia = _make_world_with_two_nations()
     domain = EconomicsDomain()
+    graph = _make_graph()
+    graph.add_entity(usa, "usa", "nation")
+    graph.add_entity(russia, "russia", "nation")
+    props = {
+        "volume": 30e9,
+        "tariff_rate": 0.05,
+        "dependency_score": 0.3,
+        "weight": 0.0001,
+        "transfer_fn": "linear_dampened",
+        "sectors": "",
+        "created_tick": 0.0,
+        "updated_tick": 0.0,
+    }
+    graph.add_edge("TRADES_WITH", usa, russia, props)
+    graph.add_edge("TRADES_WITH", russia, usa, props)
+
     initial_balance = ws.get_component(russia, Economy).trade_balance
     event = SimEvent(
         time=30.0, priority=1, event_type="sanction_imposed",
         source=usa, target=russia,
         payload={"severity": "heavy"}, caused_by=[],
     )
-    domain.handle_event(event, ws)
+    domain.handle_event(event, ws, graph=graph)
     final_balance = ws.get_component(russia, Economy).trade_balance
     assert final_balance < initial_balance
 
 
 def test_update_continuous_changes_gdp():
-    ws, usa, russia, trade = _make_world_with_two_nations()
+    ws, usa, russia = _make_world_with_two_nations()
     domain = EconomicsDomain()
-    graph = DependencyGraph()
-    graph.add_dependency(
-        upstream=russia, downstream=usa, dep_type="trade_dependency",
-        weight=0.01, component_read="Economy.trade_balance",
-        component_write="Economy.gdp", transfer_function="proportional",
-    )
+    graph = _make_graph()
+    graph.add_entity(usa, "usa", "nation")
+    graph.add_entity(russia, "russia", "nation")
+    props = {
+        "volume": 30e9,
+        "tariff_rate": 0.05,
+        "dependency_score": 0.3,
+        "weight": 0.01,
+        "transfer_fn": "proportional",
+        "sectors": "",
+        "created_tick": 0.0,
+        "updated_tick": 0.0,
+    }
+    graph.add_edge("TRADES_WITH", russia, usa, props)
+
     initial_gdp = ws.get_component(usa, Economy).gdp
     domain.update_continuous(ws, dt=1.0, graph=graph)
     new_gdp = ws.get_component(usa, Economy).gdp
@@ -76,7 +122,7 @@ def test_update_continuous_changes_gdp():
 
 
 def test_check_thresholds_no_crisis():
-    ws, usa, russia, trade = _make_world_with_two_nations()
+    ws, usa, russia = _make_world_with_two_nations()
     domain = EconomicsDomain()
     events = domain.check_thresholds(ws)
     assert events == []

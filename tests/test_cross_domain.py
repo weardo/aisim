@@ -1,5 +1,7 @@
+import tempfile
+
 from aisim.engine.ecs import WorldState
-from aisim.engine.graph import DependencyGraph
+from aisim.engine.graph_store import GraphStore
 from aisim.components.economy import Economy
 from aisim.components.military import Military
 from aisim.components.social import Social
@@ -9,10 +11,13 @@ from aisim.components.climate import Climate
 from aisim.components.regulatory import Regulatory
 from aisim.components.demographics import Demographics
 from aisim.components.energy import Energy
-from aisim.components.diplomacy import Diplomacy
 from aisim.components.behavior import BehaviorProfile
 from aisim.components.media import Media
 from aisim.domains.economics import EconomicsDomain
+
+
+def _make_graph() -> GraphStore:
+    return GraphStore(tempfile.mkdtemp(prefix="aisim_test_graph_"))
 
 
 def _make_full_entity(ws, **overrides):
@@ -56,7 +61,6 @@ def _make_full_entity(ws, **overrides):
                energy_price_index=d["energy_price_index"]),
         Media(press_freedom=d["press_freedom"], disinformation_level=d["disinformation_level"],
               internet_penetration=d["internet_penetration"], state_media_control=d["state_media_control"]),
-        Diplomacy(),
         BehaviorProfile(aggression=d["aggression"], risk_tolerance=d["risk_tolerance"],
                         cooperation_bias=d["cooperation_bias"], economic_priority=d["economic_priority"]),
     )
@@ -71,7 +75,7 @@ def test_military_spending_drags_gdp():
         business_freedom=0.0, growth_rate=0.0, median_age=35.0,
     )
     domain = EconomicsDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     old_gdp = ws.get_component(eid, Economy).gdp
     domain.update_continuous(ws, dt=30.0, graph=graph)
     new_gdp = ws.get_component(eid, Economy).gdp
@@ -85,7 +89,7 @@ def test_war_drags_gdp():
     ws = WorldState()
     eid = _make_full_entity(ws, active_conflicts=2)
     domain = EconomicsDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     old_gdp = ws.get_component(eid, Economy).gdp
     domain.update_continuous(ws, dt=30.0, graph=graph)
     new_gdp = ws.get_component(eid, Economy).gdp
@@ -99,7 +103,7 @@ def test_innovation_boosts_gdp():
     low_tech = _make_full_entity(ws, innovation_index=0.1, rd_spending_gdp=0.001)
     high_tech = _make_full_entity(ws, innovation_index=0.9, rd_spending_gdp=0.04)
     domain = EconomicsDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     old_low = ws.get_component(low_tech, Economy).gdp
     old_high = ws.get_component(high_tech, Economy).gdp
     domain.update_continuous(ws, dt=30.0, graph=graph)
@@ -112,7 +116,7 @@ def test_unrest_drags_gdp():
     ws = WorldState()
     eid = _make_full_entity(ws, unrest_level=0.8, stability_index=0.2)
     domain = EconomicsDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     old_gdp = ws.get_component(eid, Economy).gdp
     domain.update_continuous(ws, dt=30.0, graph=graph)
     new_gdp = ws.get_component(eid, Economy).gdp
@@ -130,7 +134,7 @@ def test_high_rates_drag_gdp():
         business_freedom=0.0, growth_rate=0.0, median_age=35.0,
     )
     domain = EconomicsDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     old_gdp = ws.get_component(eid, Economy).gdp
     domain.update_continuous(ws, dt=30.0, graph=graph)
     new_gdp = ws.get_component(eid, Economy).gdp
@@ -146,7 +150,7 @@ def test_custom_coefficients_change_gdp():
     ws1 = WorldState()
     eid1 = _make_full_entity(ws1, spending_gdp_ratio=0.06, active_conflicts=0)
     domain1 = EconomicsDomain()
-    graph1 = DependencyGraph()
+    graph1 = _make_graph()
     old_gdp1 = ws1.get_component(eid1, Economy).gdp
     domain1.update_continuous(ws1, dt=30.0, graph=graph1)
     growth1 = ws1.get_component(eid1, Economy).gdp - old_gdp1
@@ -155,7 +159,7 @@ def test_custom_coefficients_change_gdp():
     ws2.coefficients = Coefficients(military_gdp_drag=0.01)
     eid2 = _make_full_entity(ws2, spending_gdp_ratio=0.06, active_conflicts=0)
     domain2 = EconomicsDomain()
-    graph2 = DependencyGraph()
+    graph2 = _make_graph()
     old_gdp2 = ws2.get_component(eid2, Economy).gdp
     domain2.update_continuous(ws2, dt=30.0, graph=graph2)
     growth2 = ws2.get_component(eid2, Economy).gdp - old_gdp2
@@ -171,7 +175,7 @@ def test_taylor_smoothing_coefficient():
     ws.coefficients = Coefficients(taylor_smoothing=0.50)
     eid = _make_full_entity(ws, interest_rate=0.01, inflation=0.10)
     domain = FinanceDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     domain.update_continuous(ws, dt=7.0, graph=graph)
     fast_rate = ws.get_component(eid, Finance).interest_rate
 
@@ -194,7 +198,7 @@ def test_scale_guard_prevents_runaway():
         disaster_risk=1.0, corruption_index=0.0,
     )
     domain = EconomicsDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     old_gdp = ws.get_component(eid, Economy).gdp
     domain.update_continuous(ws, dt=1.0, graph=graph)
     new_gdp = ws.get_component(eid, Economy).gdp

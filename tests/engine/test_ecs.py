@@ -1,5 +1,4 @@
 from aisim.components.economy import Economy, ECONOMY_BOUNDS
-from aisim.components.relationships import TradeRelationship
 
 
 def test_economy_creation():
@@ -19,17 +18,6 @@ def test_economy_bounds_defined():
     assert ECONOMY_BOUNDS["gdp"] == (0, 200e12)
     assert ECONOMY_BOUNDS["inflation"] == (-0.5, 10.0)
     assert ECONOMY_BOUNDS["unemployment"] == (0.0, 1.0)
-
-
-def test_trade_relationship_creation():
-    tr = TradeRelationship(
-        parties=[0, 1],
-        volume=700e9,
-        tariff_rate=0.15,
-        dependency_score=0.3,
-    )
-    assert tr.volume == 700e9
-    assert tr.parties == [0, 1]
 
 
 from aisim.engine.ecs import EntityRegistry, WorldState

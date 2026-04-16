@@ -1,10 +1,15 @@
+import tempfile
+
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent, EventBus
-from aisim.engine.graph import DependencyGraph
+from aisim.engine.graph_store import GraphStore
 from aisim.engine.propagation import TickProcessor
 from aisim.components.economy import Economy, ECONOMY_BOUNDS
-from aisim.components.relationships import TradeRelationship
 from aisim.domains.economics import EconomicsDomain
+
+
+def _make_graph() -> GraphStore:
+    return GraphStore(tempfile.mkdtemp(prefix="aisim_test_graph_"))
 
 
 def _make_test_world():
@@ -17,17 +22,19 @@ def _make_test_world():
         Economy(gdp=1.9e12, inflation=0.06, unemployment=0.05,
                 trade_balance=100e9, debt_to_gdp=0.2),
     )
-    ws.create_entity(
-        TradeRelationship(parties=[usa, russia], volume=30e9,
-                          tariff_rate=0.05, dependency_score=0.01),
-    )
-    graph = DependencyGraph()
-    graph.add_dependency(upstream=russia, downstream=usa, dep_type="trade",
-                         weight=0.01, component_read="Economy.trade_balance",
-                         component_write="Economy.gdp", transfer_function="proportional")
-    graph.add_dependency(upstream=usa, downstream=russia, dep_type="trade",
-                         weight=0.05, component_read="Economy.trade_balance",
-                         component_write="Economy.gdp", transfer_function="proportional")
+
+    graph = _make_graph()
+    graph.add_entity(usa, "usa", "nation")
+    graph.add_entity(russia, "russia", "nation")
+    # Bidirectional trade edges (what load_trade_edges does)
+    common = {
+        "volume": 30e9, "tariff_rate": 0.05, "dependency_score": 0.01,
+        "weight": 0.01, "transfer_fn": "proportional",
+        "sectors": "", "created_tick": 0.0, "updated_tick": 0.0,
+    }
+    graph.add_edge("TRADES_WITH", usa, russia, common)
+    graph.add_edge("TRADES_WITH", russia, usa, common)
+
     bus = EventBus()
     domain = EconomicsDomain()
     return ws, graph, bus, domain, usa, russia
@@ -40,7 +47,10 @@ def test_tick_processor_processes_event():
                      source=usa, target=russia, payload={"severity": "heavy"}, caused_by=[])
     changes = proc.process_tick(event, current_time=30.0)
     assert len(changes) > 0
-    trade_changes = [c for c in changes if c.component == "TradeRelationship"]
+    # Sanction handler now mutates TRADES_WITH edges — StateChange reports
+    # component="GraphStore", field="volume".
+    trade_changes = [c for c in changes
+                     if c.component == "GraphStore" and c.field == "volume"]
     assert len(trade_changes) > 0
 
 
@@ -59,7 +69,7 @@ def test_bounds_enforcement_clamps_gdp():
         Economy(gdp=-1000, inflation=0.03, unemployment=0.04,
                 trade_balance=0, debt_to_gdp=0.5),
     )
-    proc = TickProcessor(world=ws, graph=DependencyGraph(), bus=EventBus(), domains=[])
+    proc = TickProcessor(world=ws, graph=_make_graph(), bus=EventBus(), domains=[])
     anomalies = proc.enforce_bounds(eid, Economy, ECONOMY_BOUNDS)
     econ = ws.get_component(eid, Economy)
     assert econ.gdp == 0

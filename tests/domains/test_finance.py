@@ -1,6 +1,11 @@
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent
-from aisim.engine.graph import DependencyGraph
+import tempfile
+from aisim.engine.graph_store import GraphStore
+
+
+def _make_graph() -> GraphStore:
+    return GraphStore(tempfile.mkdtemp(prefix="aisim_test_graph_"))
 from aisim.components.economy import Economy
 from aisim.components.finance import Finance
 from aisim.domains.finance import FinanceDomain
@@ -37,7 +42,7 @@ def test_finance_properties():
 def test_stock_market_grows_with_positive_economy():
     ws, usa, _ = _make_world()
     d = FinanceDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
 
     fin = ws.get_component(usa, Finance)
     old_smi = fin.stock_market_index
@@ -55,7 +60,7 @@ def test_interest_rate_adjusts_toward_target():
                 stock_market_index=1.0, foreign_reserves=100_000_000_000),
     )
     d = FinanceDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     fin = ws.get_component(high_inflation, Finance)
     old_ir = fin.interest_rate
     d.update_continuous(ws, dt=30.0, graph=graph)
@@ -102,7 +107,7 @@ def test_rate_cut_event():
 def test_reserves_deplete_with_trade_deficit():
     ws, usa, _ = _make_world()
     d = FinanceDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
 
     fin = ws.get_component(usa, Finance)
     old_fr = fin.foreign_reserves

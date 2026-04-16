@@ -1,6 +1,11 @@
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent
-from aisim.engine.graph import DependencyGraph
+import tempfile
+from aisim.engine.graph_store import GraphStore
+
+
+def _make_graph() -> GraphStore:
+    return GraphStore(tempfile.mkdtemp(prefix="aisim_test_graph_"))
 from aisim.components.regulatory import Regulatory
 from aisim.domains.regulatory import RegulatoryDomain
 
@@ -39,7 +44,7 @@ def test_regulatory_properties():
 def test_corruption_dynamics():
     ws, clean, corrupt = _make_world()
     d = RegulatoryDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
 
     # High regulatory quality (0.85) counteracts corruption:
     # net = -0.00005 + 0.85 * 0.00003 = -0.00005 + 0.0000255 = -0.0000245 per day
@@ -98,7 +103,7 @@ def test_deregulation_event():
 def test_trade_openness_convergence():
     ws, clean, _ = _make_world()
     d = RegulatoryDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
 
     reg = ws.get_component(clean, Regulatory)
     # trade_openness=0.72 > global mean 0.65, so it should decrease

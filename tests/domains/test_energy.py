@@ -1,10 +1,14 @@
 from aisim.engine.ecs import WorldState
 from aisim.engine.event_bus import SimEvent
-from aisim.engine.graph import DependencyGraph
+import tempfile
+from aisim.engine.graph_store import GraphStore
 from aisim.components.economy import Economy
 from aisim.components.military import Military
-from aisim.components.diplomacy import Diplomacy
 from aisim.components.energy import Energy
+
+
+def _make_graph() -> GraphStore:
+    return GraphStore(tempfile.mkdtemp(prefix="aisim_test_graph_"))
 from aisim.domains.energy import EnergyDomain
 
 
@@ -16,7 +20,6 @@ def _make_world():
                 trade_balance=140e9, debt_to_gdp=0.27),
         Military(strength=0.55, readiness=0.70, spending_gdp_ratio=0.06,
                  active_conflicts=0, nuclear_capable=False),
-        Diplomacy(),
         Energy(oil_production=10800000, oil_reserves=258000000000,
                renewable_share=0.02, energy_independence=1.0, energy_price_index=0.65),
     )
@@ -26,7 +29,6 @@ def _make_world():
                 trade_balance=-68e9, debt_to_gdp=2.55),
         Military(strength=0.55, readiness=0.75, spending_gdp_ratio=0.01,
                  active_conflicts=0, nuclear_capable=False),
-        Diplomacy(),
         Energy(oil_production=5000, oil_reserves=44000000,
                renewable_share=0.22, energy_independence=0.08, energy_price_index=1.35),
     )
@@ -46,7 +48,7 @@ def test_energy_domain_properties():
 def test_oil_reserves_deplete():
     ws, saudi, _ = _make_world()
     d = EnergyDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     old_reserves = ws.get_component(saudi, Energy).oil_reserves
     d.update_continuous(ws, dt=1.0, graph=graph)
     new_reserves = ws.get_component(saudi, Energy).oil_reserves
@@ -56,7 +58,7 @@ def test_oil_reserves_deplete():
 def test_renewable_share_grows():
     ws, saudi, _ = _make_world()
     d = EnergyDomain()
-    graph = DependencyGraph()
+    graph = _make_graph()
     old_share = ws.get_component(saudi, Energy).renewable_share
     d.update_continuous(ws, dt=30.0, graph=graph)
     new_share = ws.get_component(saudi, Energy).renewable_share

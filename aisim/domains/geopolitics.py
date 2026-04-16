@@ -44,14 +44,16 @@ class GeopoliticsDomain:
         world: WorldState,
         graph: "GraphStore | None" = None,
     ) -> list[StateChange]:
+        # military_crisis only mutates BehaviorProfile, no graph needed.
+        if event.event_type == "military_crisis":
+            return self._handle_military_crisis(event, world)
+        # All other events mutate graph state — skip cleanly if no graph.
         if graph is None:
             return []
         if event.event_type == "sanction_imposed":
             return self._handle_sanction(event, world, graph)
         if event.event_type in ("protest", "social_crisis"):
             return self._handle_internal_instability(event, world, graph)
-        if event.event_type == "military_crisis":
-            return self._handle_military_crisis(event, world)
         if event.event_type in ("coup", "regime_change"):
             return self._handle_political_upheaval(event, world, graph)
         return []
