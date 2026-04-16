@@ -747,3 +747,133 @@ def test_query_mutations_by_tick_range(store):
     assert len(rows) == 1
     assert rows[0][0] == 20.0
     assert rows[0][1] == 80.0
+
+
+# ------------------------------------------------------------------
+# Phase 4 Task 2: edge-mutation methods auto-log to Mutation table
+# ------------------------------------------------------------------
+
+
+def test_add_edge_logs_mutation(store_with_entities):
+    """add_edge writes a create-mutation when tick is provided."""
+    s = store_with_entities
+    s.add_edge("TRADES_WITH", 1, 2, {
+        "volume": 500.0, "tariff_rate": 0.0, "dependency_score": 0.3,
+        "weight": 0.3, "transfer_fn": "linear_dampened",
+        "sectors": "", "created_tick": 0.0, "updated_tick": 0.0,
+    }, tick=10.0, event_id=99)
+    result = s._conn.execute(
+        "MATCH (m:Mutation) WHERE m.action = 'create' "
+        "AND m.edge_type = 'TRADES_WITH' RETURN m.tick, m.event_id"
+    )
+    row = result.get_next()
+    assert row[0] == 10.0
+    assert row[1] == 99
+
+
+def test_update_edge_logs_mutation_per_field(store_with_entities):
+    """update_edge writes one update-mutation per changed field."""
+    s = store_with_entities
+    s.add_edge("TRADES_WITH", 1, 2, {
+        "volume": 500.0, "tariff_rate": 0.0, "dependency_score": 0.3,
+        "weight": 0.3, "transfer_fn": "linear_dampened",
+        "sectors": "", "created_tick": 0.0, "updated_tick": 0.0,
+    })
+    s.update_edge("TRADES_WITH", 1, 2, {
+        "volume": 380.0, "updated_tick": 30.0,
+    }, tick=30.0, event_id=42)
+    result = s._conn.execute(
+        "MATCH (m:Mutation) WHERE m.action = 'update' "
+        "AND m.edge_type = 'TRADES_WITH' RETURN m.field, m.old_value, m.new_value"
+    )
+    rows = []
+    while result.has_next():
+        rows.append(result.get_next())
+    by_field = {r[0]: (r[1], r[2]) for r in rows}
+    assert "volume" in by_field
+    assert by_field["volume"] == (500.0, 380.0)
+
+
+def test_remove_edge_logs_dissolve(store_with_entities):
+    """remove_edge writes a dissolve-mutation."""
+    s = store_with_entities
+    s.add_edge("RIVALS", 1, 3, {
+        "tension": 0.5, "weight": 0.5, "immutable": False,
+        "created_tick": 0.0, "updated_tick": 0.0,
+    })
+    s.remove_edge("RIVALS", 1, 3, tick=100.0, event_id=77)
+    result = s._conn.execute(
+        "MATCH (m:Mutation) WHERE m.action = 'dissolve' "
+        "RETURN m.tick, m.event_id, m.edge_type"
+    )
+    row = result.get_next()
+    assert row[0] == 100.0
+    assert row[1] == 77
+    assert row[2] == "RIVALS"
+
+
+def test_set_tension_logs_mutation(store_with_entities):
+    """set_tension logs either a create or an update depending on pre-state."""
+    s = store_with_entities
+    s.set_tension(1, 3, 0.5, tick=10.0, event_id=1)
+    result = s._conn.execute(
+        "MATCH (m:Mutation) WHERE m.edge_type = 'RIVALS' RETURN m.action"
+    )
+    actions = []
+    while result.has_next():
+        actions.append(result.get_next()[0])
+    assert "create" in actions
+    s.set_tension(1, 3, 0.7, tick=20.0, event_id=2)
+    result = s._conn.execute(
+        "MATCH (m:Mutation) WHERE m.edge_type = 'RIVALS' AND m.action = 'update' "
+        "RETURN m.old_value, m.new_value"
+    )
+    rows = []
+    while result.has_next():
+        rows.append(result.get_next())
+    # At least one update-mutation on tension with 0.5 -> 0.7
+    tension_updates = [(r[0], r[1]) for r in rows]
+    assert (0.5, 0.7) in tension_updates
+
+
+def test_bulk_add_edges_logs_create_per_row(store_with_entities):
+    """bulk_add_edges logs one create-mutation per edge."""
+    s = store_with_entities
+    rows = [
+        {"src": 1, "tgt": 2, "volume": 100.0, "tariff_rate": 0.0,
+         "dependency_score": 0.1, "weight": 0.0001,
+         "transfer_fn": "linear_dampened", "sectors": "",
+         "created_tick": 0.0, "updated_tick": 0.0},
+        {"src": 1, "tgt": 3, "volume": 200.0, "tariff_rate": 0.0,
+         "dependency_score": 0.2, "weight": 0.0002,
+         "transfer_fn": "linear_dampened", "sectors": "",
+         "created_tick": 0.0, "updated_tick": 0.0},
+    ]
+    s.bulk_add_edges("TRADES_WITH", rows, tick=5.0, event_id=None)
+    result = s._conn.execute(
+        "MATCH (m:Mutation) WHERE m.action = 'create' "
+        "AND m.edge_type = 'TRADES_WITH' RETURN COUNT(m)"
+    )
+    assert result.get_next()[0] == 2
+
+
+def test_bulk_update_tensions_logs_updates(store_with_entities):
+    """bulk_update_tensions logs one update-mutation per updated edge."""
+    s = store_with_entities
+    s.add_edge("RIVALS", 1, 2, {
+        "tension": 0.3, "weight": 0.3, "immutable": False,
+        "created_tick": 0.0, "updated_tick": 0.0,
+    })
+    s.add_edge("RIVALS", 1, 3, {
+        "tension": 0.4, "weight": 0.4, "immutable": False,
+        "created_tick": 0.0, "updated_tick": 0.0,
+    })
+    s.bulk_update_tensions(
+        [(1, 2, 0.5, False), (1, 3, 0.6, False)],
+        tick=50.0, event_id=5,
+    )
+    result = s._conn.execute(
+        "MATCH (m:Mutation) WHERE m.edge_type = 'RIVALS' AND m.action = 'update' "
+        "RETURN COUNT(m)"
+    )
+    assert result.get_next()[0] == 2
