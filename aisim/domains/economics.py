@@ -273,6 +273,7 @@ class EconomicsDomain:
             growth = daily_growth * econ.gdp * dt
 
             # Trade dependency effects — normalized by upstream GDP
+            # graph is a GraphCache per tick; get_upstream is O(1) after first call
             for dep in graph.get_upstream(eid):
                 upstream_id = dep["upstream"]
                 upstream_econ = world.get_component(upstream_id, Economy)

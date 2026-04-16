@@ -80,6 +80,7 @@ class EnergyDomain:
 
         for eid, (energy,) in world.get_entities_with(Energy):
             # Check if entity has sanctions (energy exporters reduce production by 20%)
+            # graph is a GraphCache per tick; is_sanctioned is O(1) after first call
             sanctioned = graph.is_sanctioned(eid)
             sanction_factor = 0.80 if sanctioned else 1.0
 

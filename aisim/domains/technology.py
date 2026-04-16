@@ -67,6 +67,7 @@ class TechnologyDomain:
                 self._initial_innovation[eid] = tech.innovation_index
 
             # Check if entity has sanctions (reduces innovation growth by 50%)
+            # graph is a GraphCache per tick; is_sanctioned is O(1) after first call
             sanction_factor = 0.5 if graph.is_sanctioned(eid) else 1.0
 
             # Innovation grows based on R&D spending (monthly rate)

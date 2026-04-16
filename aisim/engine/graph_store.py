@@ -527,6 +527,76 @@ class GraphStore:
         return eids
 
     # ------------------------------------------------------------------
+    # Bulk read methods — avoid N+1 queries in simulation loops
+    # ------------------------------------------------------------------
+
+    def get_all_upstream_map(self) -> dict[int, list[dict]]:
+        """Return all TRADES_WITH upstream edges grouped by downstream entity.
+
+        Single query replaces N calls to get_upstream(). Use at the start of
+        a continuous update phase to avoid N+1 queries.
+
+        Returns {downstream_eid: [upstream_edge_dict, ...], ...} where each
+        upstream_edge_dict has the same shape as get_upstream() items.
+        """
+        q = (
+            "MATCH (a:Entity)-[r:TRADES_WITH]->(b:Entity) "
+            "RETURN a.eid, b.eid, r.weight, r.transfer_fn"
+        )
+        result = self._conn.execute(q)
+        grouped: dict[int, list[dict]] = {}
+        while result.has_next():
+            row = result.get_next()
+            upstream_eid, downstream_eid, weight, tfn = row[0], row[1], row[2], row[3]
+            grouped.setdefault(downstream_eid, []).append({
+                "upstream": upstream_eid,
+                "dep_type": "trade_dependency",
+                "weight": weight,
+                "component_read": "Economy.trade_balance",
+                "component_write": "Economy.gdp",
+                "transfer_function": tfn if tfn is not None else "linear",
+            })
+        return grouped
+
+    def get_sanctioned_eids(self) -> set[int]:
+        """Return set of entity IDs that have at least one SANCTIONS edge pointing to them.
+
+        Single query replaces N calls to is_sanctioned().
+        """
+        result = self._conn.execute(
+            "MATCH (a:Entity)-[r:SANCTIONS]->(b:Entity) "
+            "RETURN DISTINCT b.eid"
+        )
+        eids: set[int] = set()
+        while result.has_next():
+            eids.add(result.get_next()[0])
+        return eids
+
+    def get_all_tensions_map(self, include_immutable: bool = False) -> dict[int, dict[int, float]]:
+        """Return all RIVALS edges grouped by source.
+
+        Single query replaces N calls to get_all_tensions(). When
+        include_immutable is False (default), immutable grievance edges are
+        excluded — use that variant when iterating for tension decay.
+
+        Returns {source_eid: {target_eid: tension, ...}, ...}.
+        """
+        if include_immutable:
+            q = "MATCH (a:Entity)-[r:RIVALS]->(b:Entity) RETURN a.eid, b.eid, r.tension"
+        else:
+            q = (
+                "MATCH (a:Entity)-[r:RIVALS]->(b:Entity) "
+                "WHERE r.immutable = false "
+                "RETURN a.eid, b.eid, r.tension"
+            )
+        result = self._conn.execute(q)
+        grouped: dict[int, dict[int, float]] = {}
+        while result.has_next():
+            row = result.get_next()
+            grouped.setdefault(row[0], {})[row[1]] = float(row[2])
+        return grouped
+
+    # ------------------------------------------------------------------
     # Task 6: Sync Verification
     # ------------------------------------------------------------------
 
