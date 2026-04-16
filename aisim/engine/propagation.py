@@ -66,7 +66,7 @@ class TickProcessor:
         # Phase 1: DISCRETE
         for domain in self.domains:
             if event.event_type in self._get_subscriptions(domain):
-                changes = domain.handle_event(event, self.world)
+                changes = self._dispatch_handle_event(domain, event)
                 for c in changes:
                     c.tick = current_time
                 all_changes.extend(changes)
@@ -102,7 +102,7 @@ class TickProcessor:
         all_changes.extend(self._enforce_all_bounds(current_time))
 
         for domain in self.domains:
-            new_events = domain.check_thresholds(self.world, current_time)
+            new_events = self._dispatch_check_thresholds(domain, current_time)
             for evt in new_events:
                 evt.time = current_time + 1.0
                 self.bus.publish(evt)
@@ -131,7 +131,7 @@ class TickProcessor:
 
         changes.extend(self._enforce_all_bounds(current_time))
 
-        new_events = domain.check_thresholds(self.world, current_time)
+        new_events = self._dispatch_check_thresholds(domain, current_time)
         for evt in new_events:
             evt.time = current_time + domain.heartbeat_interval
             self.bus.publish(evt)
@@ -184,6 +184,32 @@ class TickProcessor:
                     a.tick = current_time
                     anomalies.append(a)
         return anomalies
+
+    def _dispatch_handle_event(self, domain: Domain, event: SimEvent) -> list[StateChange]:
+        """Call domain.handle_event, passing graph if the method accepts it."""
+        try:
+            import inspect
+            sig = inspect.signature(domain.handle_event)
+            if "graph" in sig.parameters:
+                return domain.handle_event(event, self.world, graph=self.graph)
+        except (TypeError, ValueError):
+            pass
+        return domain.handle_event(event, self.world)
+
+    def _dispatch_check_thresholds(
+        self, domain: Domain, current_time: float
+    ) -> list[SimEvent]:
+        """Call domain.check_thresholds, passing graph if accepted."""
+        try:
+            import inspect
+            sig = inspect.signature(domain.check_thresholds)
+            if "graph" in sig.parameters:
+                return domain.check_thresholds(
+                    self.world, current_time, graph=self.graph
+                )
+        except (TypeError, ValueError):
+            pass
+        return domain.check_thresholds(self.world, current_time)
 
     def _get_subscriptions(self, domain: Domain) -> set[str]:
         return getattr(domain, "event_types", set())
