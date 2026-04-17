@@ -17,6 +17,9 @@ class Scenario:
     outputs: list[dict[str, Any]] = field(default_factory=list)
     # Replay fields (optional, backward compatible)
     event_database: str | None = None  # path to events directory
+    # Branch fields (optional, written by BranchManager when forking)
+    fork_from: float | None = None   # tick at which this branch was forked
+    base_branch: str | None = None   # branch ID this was forked from
 
     @classmethod
     def load(cls, path: str) -> Scenario:
@@ -31,4 +34,6 @@ class Scenario:
             overrides=data.get("overrides", {}),
             outputs=data.get("outputs", []),
             event_database=data.get("event_database", None),
+            fork_from=data.get("fork_from", None),
+            base_branch=data.get("base_branch", None),
         )
