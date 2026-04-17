@@ -127,3 +127,49 @@ def test_state_at_before_mutation_sees_pre_value(
         assert result.get_next()[0] == 100.0
     finally:
         view.close()
+
+
+def test_build_temporal_view_writes_to_dest_dir_when_given():
+    import os
+    import tempfile
+
+    from aisim.engine.graph_store import GraphStore
+    from aisim.engine.temporal_view import build_temporal_view
+
+    source = GraphStore.create_temp(prefix="aisim_tv_src_")
+    try:
+        source.add_entity(0, "A", "country")
+        source.add_entity(1, "B", "country")
+        source.add_edge("TRADES_WITH", 0, 1,
+                        {"volume": 100.0, "tariff_rate": 0.0,
+                         "dependency_score": 0.5, "weight": 0.5,
+                         "transfer_fn": "linear", "sectors": "",
+                         "created_tick": 0.0, "updated_tick": 0.0},
+                        tick=0.0)
+
+        with tempfile.TemporaryDirectory(prefix="aisim_tv_ckpt_") as ckpt_dir:
+            from aisim.engine.checkpoint_writer import CheckpointWriter
+            CheckpointWriter(ckpt_dir).write(source, tick=0.0)
+
+            with tempfile.TemporaryDirectory(prefix="aisim_tv_dest_") as base:
+                dest = os.path.join(base, "persistent_graph.kuzu")
+                view = build_temporal_view(
+                    source, tick=5.0,
+                    checkpoint_dir=ckpt_dir,
+                    dest_dir=dest,
+                )
+                try:
+                    # Assert the view's underlying dir is the one we asked for
+                    assert os.path.isdir(dest)
+                    # And it contains the TRADES_WITH edge
+                    result = view._conn.execute(
+                        "MATCH (a:Entity)-[r:TRADES_WITH]->(b:Entity) "
+                        "RETURN a.eid, b.eid, r.volume"
+                    )
+                    assert result.has_next()
+                finally:
+                    view.close()
+                # view.close() should NOT remove dest (it's persistent)
+                assert os.path.isdir(dest)
+    finally:
+        source.close()
