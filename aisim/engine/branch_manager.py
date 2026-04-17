@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
+from aisim.engine.branch_diff import BranchDiff, compute_diff
 from aisim.engine.checkpoint_writer import CheckpointManager
 from aisim.engine.graph_store import GraphStore
 from aisim.engine.temporal_view import build_temporal_view
@@ -334,6 +335,47 @@ class BranchManager:
 
         with open(dst, "w") as f:
             yaml.safe_dump(data, f, sort_keys=False)
+
+    def compare_branches(
+        self,
+        branch_a_id: str,
+        branch_b_id: str,
+        tick: float | None = None,
+    ) -> BranchDiff:
+        """Diff two branches. If tick is None, compares at
+        min(a.last_tick, b.last_tick). Component diffs use the empty
+        (post-init) ECS state of each branch — for a richer ECS-aware
+        diff, callers can pass live WorldStates through branch_diff.compute_diff
+        directly."""
+        a = self.get_branch(branch_a_id)
+        b = self.get_branch(branch_b_id)
+        compared_at = tick if tick is not None else min(a.last_tick, b.last_tick)
+        divergence = self._compute_divergence_tick(a, b)
+
+        from aisim.engine.ecs import WorldState  # local to avoid cycles
+
+        store_a = GraphStore(a.graph_dir)
+        store_b = GraphStore(b.graph_dir)
+        empty_a = WorldState(f"__diff_a_{a.id}")
+        empty_b = WorldState(f"__diff_b_{b.id}")
+        try:
+            return compute_diff(
+                store_a, empty_a, store_b, empty_b,
+                compared_at_tick=compared_at,
+                divergence_tick=divergence,
+            )
+        finally:
+            store_a.close()
+            store_b.close()
+
+    def _compute_divergence_tick(self, a: Branch, b: Branch) -> float:
+        if a.parent_id == b.parent_id and a.parent_id is not None:
+            return max(a.fork_tick, b.fork_tick)
+        if a.parent_id == b.id:
+            return a.fork_tick
+        if b.parent_id == a.id:
+            return b.fork_tick
+        return 0.0
 
     # ------------------------------------------------------------------
     # Internal helpers
