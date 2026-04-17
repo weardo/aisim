@@ -6,6 +6,10 @@ import os
 import shutil
 import threading
 import tempfile
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from aisim.engine.branch_manager import BranchManager
 
 from aisim.calibration.coefficients import Coefficients
 from aisim.analysis.anomaly import AnomalyDetector
@@ -82,7 +86,10 @@ class World:
 
     def __init__(self, scenario: Scenario, output_path: str | None = None,
                  parquet_dir: str | None = None,
-                 coefficients: Coefficients | None = None) -> None:
+                 coefficients: Coefficients | None = None,
+                 *,
+                 branch_manager: "BranchManager | None" = None,
+                 branch_id: str | None = None) -> None:
         self.scenario = scenario
         self.registry = EntityRegistry()
         self.state = WorldState()
@@ -91,28 +98,52 @@ class World:
         self.stream = EventStream()
         self.dispatcher: ScheduledEventDispatcher | None = None  # set after domains
         self.bus = EventBus()
-        # GraphStore is Kuzu-backed; each World gets an isolated DB file so
-        # multiple worlds (e.g. sensitivity runs) can coexist. Using
-        # TemporaryDirectory (not mkdtemp) so that if a caller forgets
-        # to call cleanup()/close(), Python still removes the directory
-        # on GC of the World (via TemporaryDirectory's internal
-        # weakref.finalize) or at interpreter exit.
-        self._graph_tmpdir = tempfile.TemporaryDirectory(prefix="aisim_graph_")
-        self._graph_db_dir = self._graph_tmpdir.name
-        self._graph_db_path = os.path.join(self._graph_db_dir, "world.kuzu")
-        # True when the Kuzu DB was restored from a module-level cache — in
-        # that case load_trade_edges / load_alliance_edges / load_history_edges
-        # are skipped in _load_data because the edges are already present.
-        self._graph_from_cache: bool = self._try_restore_graph_from_cache()
-        self.graph = GraphStore(self._graph_db_path)
 
-        # Phase 4: checkpoint directory for temporal reconstruction.
-        # Own TemporaryDirectory (not mkdtemp) so cleanup happens even if
-        # caller forgets .close() or if the process exits mid-run.
-        self._checkpoint_tmpdir = tempfile.TemporaryDirectory(
-            prefix="aisim_ckpt_"
-        )
-        self._checkpoint_dir: str = self._checkpoint_tmpdir.name
+        # Phase 5: store branch binding (may be None for back-compat)
+        self._branch_manager = branch_manager
+        self._branch_id = branch_id
+
+        if branch_manager is not None and branch_id is not None:
+            # Branch-owned dirs: World binds its graph and checkpoint dirs to
+            # the branch's persistent directories instead of creating fresh
+            # TemporaryDirectory instances. The tmpdirs are None — we don't own
+            # them; branch cleanup is handled by BranchManager.
+            branch = branch_manager.get_branch(branch_id)
+            self._graph_dir: str = branch.graph_dir
+            self._checkpoint_dir: str = branch.checkpoint_dir
+            self._graph_tmpdir = None
+            self._checkpoint_tmpdir = None
+            # graph_db_dir kept in sync for snapshot-cache helpers
+            self._graph_db_dir = self._graph_dir
+            self._graph_db_path = os.path.join(self._graph_db_dir, "graph.db")
+            self._graph_from_cache = False   # branch dirs are not in the module cache
+            self.graph = GraphStore(self._graph_dir)
+        else:
+            # Back-compat: self-owning temp dirs (Phase 4 behavior).
+            # GraphStore is Kuzu-backed; each World gets an isolated DB file so
+            # multiple worlds (e.g. sensitivity runs) can coexist. Using
+            # TemporaryDirectory (not mkdtemp) so that if a caller forgets
+            # to call cleanup()/close(), Python still removes the directory
+            # on GC of the World (via TemporaryDirectory's internal
+            # weakref.finalize) or at interpreter exit.
+            self._graph_tmpdir = tempfile.TemporaryDirectory(prefix="aisim_graph_")
+            self._graph_db_dir = self._graph_tmpdir.name
+            self._graph_dir = self._graph_db_dir
+            self._graph_db_path = os.path.join(self._graph_db_dir, "world.kuzu")
+            # True when the Kuzu DB was restored from a module-level cache — in
+            # that case load_trade_edges / load_alliance_edges / load_history_edges
+            # are skipped in _load_data because the edges are already present.
+            self._graph_from_cache: bool = self._try_restore_graph_from_cache()
+            self.graph = GraphStore(self._graph_db_path)
+
+            # Phase 4: checkpoint directory for temporal reconstruction.
+            # Own TemporaryDirectory (not mkdtemp) so cleanup happens even if
+            # caller forgets .close() or if the process exits mid-run.
+            self._checkpoint_tmpdir = tempfile.TemporaryDirectory(
+                prefix="aisim_ckpt_"
+            )
+            self._checkpoint_dir = self._checkpoint_tmpdir.name
+
         self._checkpoint_interval_ticks: float = 30.0
         self._next_checkpoint_tick: float = 30.0
 
@@ -155,12 +186,31 @@ class World:
         self._schedule_events()
         self._register_recurring_events()
 
+        # Phase 5: if this is a forked scenario, hydrate ECS from the nearest
+        # component checkpoint and shift simulation time to fork_tick.
+        if self.scenario.fork_from is not None:
+            from aisim.engine import ecs_snapshot
+            from aisim.engine.checkpoint_writer import CheckpointManager
+            mgr = CheckpointManager(self._checkpoint_dir)
+            fork_tick = float(self.scenario.fork_from)
+            nearest = mgr.nearest_before(fork_tick)
+            if nearest is not None and mgr.has_components(nearest):
+                ecs_snapshot.load(mgr.components_path_for(nearest), self.state)
+            self._prune_events_before(fork_tick)
+            self.stream._now = fork_tick
+            self._next_checkpoint_tick = max(
+                self._next_checkpoint_tick,
+                fork_tick + self._checkpoint_interval_ticks,
+            )
+
         # Phase 4: write a tick-0 checkpoint so state_at(tick < 30) has a
         # base to reconstruct from. Bootstrap edges logged their creation
         # as "create" Mutation rows that don't record full property values
         # (only existence) — without this snapshot, pre-first-checkpoint
         # reconstruction would see empty/default-valued edges.
-        CheckpointWriter(self._checkpoint_dir).write(self.graph, tick=0.0)
+        CheckpointWriter(self._checkpoint_dir).write(
+            self.graph, tick=0.0, world_state=self.state,
+        )
 
         from aisim.engine.consequence_engine import ConsequenceEngine
 
@@ -208,10 +258,15 @@ class World:
     @classmethod
     def from_scenario(cls, path: str, output_path: str | None = None,
                       parquet_dir: str | None = None,
-                      coefficients: Coefficients | None = None) -> "World":
+                      coefficients: Coefficients | None = None,
+                      *,
+                      branch_manager: "BranchManager | None" = None,
+                      branch_id: str | None = None) -> "World":
         scenario = Scenario.load(path)
         return cls(scenario, output_path=output_path, parquet_dir=parquet_dir,
-                   coefficients=coefficients)
+                   coefficients=coefficients,
+                   branch_manager=branch_manager,
+                   branch_id=branch_id)
 
     @property
     def nation_names(self) -> list[str]:
@@ -527,6 +582,7 @@ class World:
             while event.time > self._next_checkpoint_tick:
                 CheckpointWriter(self._checkpoint_dir).write(
                     self.graph, tick=self._next_checkpoint_tick,
+                    world_state=self.state,
                 )
                 self._next_checkpoint_tick += self._checkpoint_interval_ticks
 
@@ -591,8 +647,23 @@ class World:
         while self._next_checkpoint_tick <= until_tick:
             CheckpointWriter(self._checkpoint_dir).write(
                 self.graph, tick=self._next_checkpoint_tick,
+                world_state=self.state,
             )
             self._next_checkpoint_tick += self._checkpoint_interval_ticks
+
+        # Phase 5: update branch last_tick on the BranchManager.
+        if self._branch_manager is not None and self._branch_id is not None:
+            self._branch_manager.update_last_tick(
+                self._branch_id, float(until_tick),
+            )
+
+    def _prune_events_before(self, fork_tick: float) -> None:
+        """Drop events in the stream whose time <= fork_tick, so a forked
+        World doesn't re-dispatch events that already happened on the parent."""
+        import heapq
+        kept = [item for item in self.stream._queue if item[0] > fork_tick]
+        heapq.heapify(kept)
+        self.stream._queue = kept
 
     def _flush_event_buffer(self) -> None:
         if not self._event_persist_buffer:
@@ -626,16 +697,16 @@ class World:
             self.graph.close()
         except Exception:
             pass
-        tmpdir = getattr(self, "_graph_tmpdir", None)
-        if tmpdir is not None:
+        # Phase 5: _graph_tmpdir is None when dirs are branch-owned.
+        if self._graph_tmpdir is not None:
             try:
-                tmpdir.cleanup()
+                self._graph_tmpdir.cleanup()
             except Exception:
                 pass
-        # Phase 4: clean up checkpoint tmpdir
-        ckpt_tmpdir = getattr(self, "_checkpoint_tmpdir", None)
-        if ckpt_tmpdir is not None:
+        # Phase 4: clean up checkpoint tmpdir.
+        # Phase 5: _checkpoint_tmpdir is None when dirs are branch-owned.
+        if self._checkpoint_tmpdir is not None:
             try:
-                ckpt_tmpdir.cleanup()
+                self._checkpoint_tmpdir.cleanup()
             except Exception:
                 pass
