@@ -4,10 +4,14 @@ import json
 import os
 import shutil
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
+
+from aisim.engine.checkpoint_writer import CheckpointManager
+from aisim.engine.graph_store import GraphStore
+from aisim.engine.temporal_view import build_temporal_view
 
 
 class BranchError(Exception):
@@ -176,6 +180,138 @@ class BranchManager:
         if tick > branch.last_tick:
             branch.last_tick = tick
             self._save_registry()
+
+    def create_branch(
+        self,
+        parent_id: str,
+        fork_tick: float,
+        name: str,
+        scenario_overrides: dict | None = None,
+    ) -> Branch:
+        """Fork `parent_id` at `fork_tick` into a new persistent branch.
+
+        Steps:
+          1. Allocate UUID + directories.
+          2. Materialize parent's graph state at `fork_tick` into the
+             new branch's graph.kuzu/ dir via build_temporal_view.
+          3. Copy the nearest components_<tick>.parquet <= fork_tick
+             from parent's checkpoints into fork's checkpoints.
+          4. Write a scenario.yaml with fork_from + base_branch keys
+             plus any overrides.
+          5. Register in branches.json.
+        """
+        self._assert_name_available(name)
+        parent = self.get_branch(parent_id)
+
+        branch_id = str(uuid.uuid4())
+        branch_dir = os.path.join(self.root_dir, branch_id)
+        graph_dir = os.path.join(branch_dir, "graph.kuzu")
+        checkpoint_dir = os.path.join(branch_dir, "checkpoints")
+        scenario_dst = os.path.join(branch_dir, "scenario.yaml")
+        os.makedirs(branch_dir, exist_ok=True)
+        os.makedirs(checkpoint_dir, exist_ok=True)
+
+        # Step 2: materialize parent's graph at fork_tick into graph_dir
+        parent_store = GraphStore(parent.graph_dir)
+        try:
+            view = build_temporal_view(
+                parent_store,
+                tick=fork_tick,
+                checkpoint_dir=parent.checkpoint_dir,
+                dest_dir=graph_dir,
+            )
+            view.close()
+        finally:
+            parent_store.close()
+
+        # Step 3: copy nearest components parquet (and matching edges parquet
+        # so CheckpointManager.list_checkpoints on the fork can find a base)
+        parent_mgr = CheckpointManager(parent.checkpoint_dir)
+        nearest_ckpt = parent_mgr.nearest_before(fork_tick)
+        if nearest_ckpt is not None:
+            src_comp = parent_mgr.components_path_for(nearest_ckpt)
+            if os.path.exists(src_comp):
+                dst_comp = os.path.join(
+                    checkpoint_dir,
+                    os.path.basename(src_comp),
+                )
+                shutil.copyfile(src_comp, dst_comp)
+            # Also copy the edges parquet
+            src_edges = os.path.join(
+                parent.checkpoint_dir,
+                self._edges_filename(nearest_ckpt),
+            )
+            if os.path.exists(src_edges):
+                shutil.copyfile(
+                    src_edges,
+                    os.path.join(checkpoint_dir,
+                                 os.path.basename(src_edges)),
+                )
+
+        # Step 4: write scenario.yaml
+        self._write_forked_scenario(
+            parent_scenario_path=parent.scenario_path,
+            dst=scenario_dst,
+            fork_tick=fork_tick,
+            base_branch_id=parent_id,
+            overrides=scenario_overrides or {},
+        )
+
+        # Step 5: register
+        branch = Branch(
+            id=branch_id, name=name,
+            parent_id=parent_id, fork_tick=float(fork_tick),
+            last_tick=float(fork_tick),
+            created_at=datetime.now(timezone.utc).isoformat(),
+            graph_dir=graph_dir, checkpoint_dir=checkpoint_dir,
+            scenario_path=scenario_dst, kind="persistent",
+        )
+        self._branches[branch_id] = branch
+        self._save_registry()
+        return branch
+
+    @staticmethod
+    def _edges_filename(tick: float) -> str:
+        tick_str = f"{int(tick)}" if tick == int(tick) else f"{tick:.3f}"
+        return f"checkpoint_{tick_str}.parquet"
+
+    @staticmethod
+    def _write_forked_scenario(
+        parent_scenario_path: str,
+        dst: str,
+        fork_tick: float,
+        base_branch_id: str,
+        overrides: dict,
+    ) -> None:
+        import yaml  # noqa: PLC0415
+
+        if os.path.exists(parent_scenario_path):
+            with open(parent_scenario_path) as f:
+                data = yaml.safe_load(f) or {}
+        else:
+            data = {}
+
+        # Shallow-merge the recognized override keys
+        if "events" in overrides:
+            data.setdefault("events", []).extend(overrides["events"])
+        if "remove_events" in overrides:
+            targets = set(overrides["remove_events"])
+            data["events"] = [
+                e for e in data.get("events", [])
+                if e.get("id") not in targets
+                and e.get("type") not in targets
+            ]
+        if "coefficients" in overrides:
+            coefs = data.setdefault("coefficients", {})
+            coefs.update(overrides["coefficients"])
+        if "duration_ticks" in overrides:
+            data["duration_ticks"] = overrides["duration_ticks"]
+
+        data["fork_from"] = float(fork_tick)
+        data["base_branch"] = base_branch_id
+
+        with open(dst, "w") as f:
+            yaml.safe_dump(data, f, sort_keys=False)
 
     # ------------------------------------------------------------------
     # Internal helpers
