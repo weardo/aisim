@@ -356,8 +356,9 @@ class BranchManager:
 
         store_a = GraphStore(a.graph_dir)
         store_b = GraphStore(b.graph_dir)
-        empty_a = WorldState(f"__diff_a_{a.id}")
-        empty_b = WorldState(f"__diff_b_{b.id}")
+        diff_id = uuid.uuid4().hex[:8]
+        empty_a = WorldState(f"__diff_a_{a.id}_{diff_id}")
+        empty_b = WorldState(f"__diff_b_{b.id}_{diff_id}")
         try:
             return compute_diff(
                 store_a, empty_a, store_b, empty_b,

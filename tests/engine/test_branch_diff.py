@@ -78,6 +78,28 @@ def test_component_field_drift_appears_in_entity_diffs():
         b.close()
 
 
+def test_diff_ordering_is_deterministic():
+    """Two compute_diff calls on the same inputs produce byte-identical results."""
+    a = _seed_store("aisim_diff_order_a_")
+    b = _seed_store("aisim_diff_order_b_")
+    b.update_edge("TRADES_WITH", 0, 1, {"volume": 200.0}, tick=5.0)
+    b.add_entity(2, "C", "country")
+    b.add_edge("TRADES_WITH", 1, 2,
+               {"volume": 30.0, "tariff_rate": 0.0,
+                "dependency_score": 0.1, "weight": 0.1,
+                "transfer_fn": "linear", "sectors": "",
+                "created_tick": 0.0, "updated_tick": 0.0},
+               tick=0.0)
+    try:
+        diff1 = compute_diff(a, WorldState("deterministic_a"), b, WorldState("deterministic_b"), compared_at_tick=5.0)
+        diff2 = compute_diff(a, WorldState("deterministic_a2"), b, WorldState("deterministic_b2"), compared_at_tick=5.0)
+        # EdgeDiff is a dataclass — equality is field-wise
+        assert diff1.edge_diffs == diff2.edge_diffs
+    finally:
+        a.close()
+        b.close()
+
+
 def test_edge_missing_in_b_reported():
     a = _seed_store("aisim_diff_a_")
     b = GraphStore.create_temp(prefix="aisim_diff_b_")

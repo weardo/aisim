@@ -107,29 +107,29 @@ def compute_diff(
     comps_b = _collect_components(state_b)
 
     edge_diffs: list[EdgeDiff] = []
-    for key in set(edges_a) | set(edges_b):
+    for key in sorted(set(edges_a) | set(edges_b)):
         edge_type, src, tgt = key
         a_props = edges_a.get(key)
         b_props = edges_b.get(key)
         if a_props is None:
             # Edge exists only in B: emit one diff per field
-            for f, v in b_props.items():  # type: ignore[union-attr]
+            for f, v in sorted(b_props.items()):  # type: ignore[union-attr]
                 edge_diffs.append(EdgeDiff(edge_type, src, tgt, f, None, v))
             continue
         if b_props is None:
             # Edge exists only in A: emit one diff per field
-            for f, v in a_props.items():
+            for f, v in sorted(a_props.items()):
                 edge_diffs.append(EdgeDiff(edge_type, src, tgt, f, v, None))
             continue
         # Both sides have the edge: report differing fields
-        for f in set(a_props) | set(b_props):
+        for f in sorted(set(a_props) | set(b_props)):
             av = a_props.get(f)
             bv = b_props.get(f)
             if av != bv:
                 edge_diffs.append(EdgeDiff(edge_type, src, tgt, f, av, bv))
 
     entity_diffs: list[EntityDiff] = []
-    for key in set(comps_a) | set(comps_b):
+    for key in sorted(set(comps_a) | set(comps_b)):
         eid, comp, field_name = key
         av = comps_a.get(key)
         bv = comps_b.get(key)
