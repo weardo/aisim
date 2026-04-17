@@ -209,3 +209,41 @@ def test_delete_refuses_branch_with_children():
         bm.create_branch(parent_id=main.id, fork_tick=0.0, name="child")
         with pytest.raises(BranchHasChildrenError):
             bm.delete_branch(main.id)
+
+
+def test_lightweight_branch_returns_graphstore_and_cleans_up():
+    import os
+    import tempfile
+
+    from aisim.engine.branch_manager import BranchManager
+    from aisim.engine.checkpoint_writer import CheckpointWriter
+    from aisim.engine.graph_store import GraphStore
+
+    with tempfile.TemporaryDirectory(prefix="aisim_bm_lw_") as root:
+        bm = BranchManager(root_dir=root)
+        main = bm.create_root_branch(name="main", scenario_path="scenarios/baseline.yaml")
+
+        parent_store = GraphStore(main.graph_dir)
+        try:
+            parent_store.add_entity(0, "A", "country")
+            parent_store.add_entity(1, "B", "country")
+            parent_store.add_edge("TRADES_WITH", 0, 1,
+                                  {"volume": 50.0, "tariff_rate": 0.0,
+                                   "dependency_score": 0.3, "weight": 0.3,
+                                   "transfer_fn": "linear", "sectors": "",
+                                   "created_tick": 0.0, "updated_tick": 0.0},
+                                  tick=0.0)
+            CheckpointWriter(main.checkpoint_dir).write(parent_store, tick=0.0)
+        finally:
+            parent_store.close()
+
+        with bm.lightweight_branch(parent_id=main.id, tick=0.5) as view:
+            assert isinstance(view, GraphStore)
+            result = view._conn.execute(
+                "MATCH (a:Entity)-[r:TRADES_WITH]->(b:Entity) RETURN a.eid"
+            )
+            assert result.has_next()
+
+        # Lightweight branch is NOT registered — main is the only entry.
+        assert len(bm.list_branches()) == 1
+        assert bm.list_branches()[0].name == "main"

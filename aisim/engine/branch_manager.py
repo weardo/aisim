@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import uuid
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -269,6 +270,27 @@ class BranchManager:
         self._branches[branch_id] = branch
         self._save_registry()
         return branch
+
+    @contextmanager
+    def lightweight_branch(self, parent_id: str, tick: float):
+        """Yield a read-mostly GraphStore materialized at `tick` from `parent_id`.
+        Owns its own TemporaryDirectory; closed + cleaned up on context exit.
+        Not registered in branches.json."""
+        parent = self.get_branch(parent_id)
+        parent_store = GraphStore(parent.graph_dir)
+        try:
+            view = build_temporal_view(
+                parent_store,
+                tick=tick,
+                checkpoint_dir=parent.checkpoint_dir,
+                dest_dir=None,    # temp-dir — auto-cleanup on close()
+            )
+        finally:
+            parent_store.close()
+        try:
+            yield view
+        finally:
+            view.close()
 
     @staticmethod
     def _edges_filename(tick: float) -> str:
