@@ -214,9 +214,14 @@ class World:
 
         from aisim.engine.consequence_engine import ConsequenceEngine
 
-        def _name_of(eid: int) -> str:
+        # Close over `registry` (a local), NOT `self`. Using `self` would
+        # create a cycle: World -> ConsequenceEngine -> entity_name_lookup
+        # -> cell(self) -> World, preventing refcount-based cleanup and
+        # causing TemporaryDirectory.__del__ to fire only on cycle-GC.
+        _registry = self.registry
+        def _name_of(eid: int, _reg=_registry) -> str:
             try:
-                return self.registry.name_of(eid)
+                return _reg.name_of(eid)
             except Exception:
                 return "?"
 
