@@ -1,0 +1,76 @@
+# Phase 6: default impact rules per aisim event type.
+# Format:
+# <event_type>:
+#   <applies_to>:     # 'source' or 'target'
+#     - component: <name>
+#       field: <name>
+#       direction: -1 | 0 | +1
+#       strength: 0..1
+
+sanction_imposed:
+  target:
+    - {component: Economy, field: gdp, direction: -1, strength: 0.7}
+    - {component: Economy, field: trade_balance, direction: -1, strength: 0.8}
+    - {component: Economy, field: unemployment, direction: +1, strength: 0.4}
+  source:
+    - {component: Economy, field: trade_balance, direction: -1, strength: 0.3}
+
+trade_deal_signed:
+  source:
+    - {component: Economy, field: trade_balance, direction: +1, strength: 0.6}
+  target:
+    - {component: Economy, field: trade_balance, direction: +1, strength: 0.6}
+
+military_buildup:
+  source:
+    - {component: Military, field: strength, direction: +1, strength: 0.8}
+    - {component: Economy, field: gdp, direction: -1, strength: 0.3}
+  target:
+    - {component: Military, field: strength, direction: +1, strength: 0.4}
+    - {component: BehaviorProfile, field: aggression, direction: +1, strength: 0.4}
+
+war_declared:
+  source:
+    - {component: Military, field: strength, direction: +1, strength: 0.9}
+    - {component: Economy, field: gdp, direction: -1, strength: 0.7}
+  target:
+    - {component: Economy, field: gdp, direction: -1, strength: 0.9}
+    - {component: Military, field: strength, direction: +1, strength: 0.8}
+
+treaty_signed:
+  source:
+    - {component: BehaviorProfile, field: aggression, direction: -1, strength: 0.6}
+  target:
+    - {component: BehaviorProfile, field: aggression, direction: -1, strength: 0.6}
+
+protest:
+  source:
+    - {component: BehaviorProfile, field: aggression, direction: -1, strength: 0.4}
+
+social_crisis:
+  source:
+    - {component: BehaviorProfile, field: aggression, direction: +1, strength: 0.5}
+
+military_crisis:
+  source:
+    - {component: BehaviorProfile, field: aggression, direction: -1, strength: 0.5}
+
+coup:
+  source:
+    - {component: BehaviorProfile, field: aggression, direction: +1, strength: 0.7}
+
+regime_change:
+  source:
+    - {component: BehaviorProfile, field: aggression, direction: +1, strength: 0.6}
+
+climate_agreement:
+  source:
+    - {component: Climate, field: emissions, direction: -1, strength: 0.4}
+  target:
+    - {component: Climate, field: emissions, direction: -1, strength: 0.4}
+
+infrastructure_investment:
+  source:
+    - {component: Economy, field: gdp, direction: -1, strength: 0.2}
+  target:
+    - {component: Economy, field: gdp, direction: +1, strength: 0.6}
