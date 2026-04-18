@@ -33,8 +33,13 @@ def list_rules():
 def list_coefficients():
     try:
         from aisim.calibration.coefficients import Coefficients
-        bounds = Coefficients.default_bounds()
-        return {"coefficients": bounds}
+        instance = Coefficients()
+        defaults = instance.to_dict()
+        coefficients = [
+            {"name": name, "value": defaults.get(name)}
+            for name in instance.field_names()
+        ]
+        return {"coefficients": coefficients}
     except Exception as exc:
         return {"coefficients": [], "error": str(exc)}
 
