@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from aisim.api_server.errors import SessionNotFoundError
@@ -12,9 +14,9 @@ def get_cascade(
     session_id: str,
     request: Request,
     event_id: str = Query(..., description="The event_id to trace consequences from"),
-    tick: int = Query(..., ge=0, description="Tick context (used to filter AFFECTS edges at or before this tick)"),
+    tick: int = Query(..., ge=0, description="Tick context (used for URL consistency; cascade DAG structure is time-invariant)"),
     max_depth: int = Query(5, ge=1, le=20, description="Maximum hop depth for cascade traversal"),
-):
+) -> dict[str, Any]:
     """Return the cascade DAG for a given event as {nodes, edges}.
 
     Nodes are entities affected by the event; edges are AFFECTS relationships
@@ -29,6 +31,9 @@ def get_cascade(
     sessions.touch(session_id)
 
     duck = request.app.state.db
+
+    # `tick` is accepted for URL consistency with other session-scoped endpoints;
+    # cascade DAG structure is time-invariant so filtering by tick is not applied.
 
     # Verify the event exists in the DuckDB event log.
     row = duck.execute(
