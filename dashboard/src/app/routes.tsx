@@ -8,6 +8,7 @@ export const routes: RouteObject[] = [
     element: <AppShell />,
     children: [
       { index: true, element: <LandingPage /> },
+      { path: 'new', element: <LandingPage /> },
       { path: 's/:sessionId', element: <div>Session (placeholder)</div> },
       { path: 's/:sessionId/b/:branchId', element: <div>Branch (placeholder)</div> },
       { path: 's/:sessionId/b/:branchId/t/:tick', element: <div>Tick (placeholder)</div> },

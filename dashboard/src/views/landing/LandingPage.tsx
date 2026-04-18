@@ -1,9 +1,12 @@
-import { Link, useNavigate } from 'react-router';
+import { Link, useNavigate, useLocation } from 'react-router';
 import { useSessions } from '@/api/queries/useSessions';
+import { ScenarioPickerModal } from './ScenarioPickerModal';
 
 export function LandingPage() {
   const { data: sessions, isLoading, error } = useSessions();
   const navigate = useNavigate();
+  const location = useLocation();
+  const showModal = location.pathname === '/new';
 
   return (
     <div style={{ maxWidth: 560, margin: '80px auto', padding: 24 }}>
@@ -38,6 +41,7 @@ export function LandingPage() {
       {sessions && sessions.length === 0 && (
         <p style={{ color: 'var(--text-muted)' }}>No sessions yet. Run your first scenario.</p>
       )}
+      {showModal && <ScenarioPickerModal onClose={() => navigate('/')} />}
     </div>
   );
 }
