@@ -1,5 +1,6 @@
 import type { ViewKind } from '@/state/workspaceStore';
 import { TimelineView } from './timeline/TimelineView';
+import { NetworkView } from './network/NetworkView';
 
 interface ViewProps { params: Record<string, unknown>; }
 
@@ -8,7 +9,7 @@ const Placeholder = (name: string) => (props: ViewProps) =>
 
 export const viewRegistry: Record<ViewKind, React.FC<ViewProps>> = {
   timeline: TimelineView,
-  network: Placeholder('Network'),
+  network: NetworkView,
   consequences: Placeholder('Consequences'),
   branches: Placeholder('Branches'),
   entity: Placeholder('Entity'),
