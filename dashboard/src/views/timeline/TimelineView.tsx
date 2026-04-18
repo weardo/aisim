@@ -17,6 +17,8 @@ export function TimelineView(_: ViewProps) {
   const displayTick = dragTick ?? urlTick;
   const { data: session } = useSession(sessionId);
   const totalTicks = session?.total_ticks ?? 100;
+  const isRunning = session?.status === 'running';
+  const maxScrubber = isRunning ? (session?.current_tick ?? 0) : totalTicks;
   const { data: events } = useSessionEvents(sessionId, 0, totalTicks);
   const option = buildTimelineOption({ events: events ?? [], currentTick: displayTick, totalTicks });
 
@@ -44,7 +46,7 @@ export function TimelineView(_: ViewProps) {
         <ReactECharts option={option} onEvents={onEvents} style={{ height: '100%', width: '100%' }} />
       </div>
       <TimelineScrubber
-        value={displayTick} min={0} max={totalTicks}
+        value={displayTick} min={0} max={maxScrubber}
         onChange={setDragTick} onCommit={commit}
       />
     </div>
