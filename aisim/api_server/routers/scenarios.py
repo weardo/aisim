@@ -89,3 +89,65 @@ def analyze(session_id: str, req: AnalyzeEventRequest, request: Request):
         request_body=req.model_dump(),
     )
     return {"job_id": job_id}
+
+
+@router.get("/simulate")
+def legacy_simulate(
+    request: Request,
+    scenario: str = "baseline",
+    ticks: int = 365,
+):
+    """Pre-Phase-7 endpoint preserved for current dashboard compatibility.
+    Creates a throwaway session, blocks on simulate, returns result, deletes
+    session. Marked deprecated — future callers should use the session flow."""
+    import time
+    store = request.app.state.sessions
+    registry = request.app.state.jobs
+    sess = store.create(f"scenarios/{scenario}.yaml")
+
+    def _run():
+        world = sess.get_world()
+        world.quiet = True
+        world.scenario.duration_ticks = ticks
+        world.run()
+        return {"scenario": scenario, "ticks": ticks,
+                "final_tick": world.stream.now}
+
+    job_id = registry.submit(
+        fn=_run,
+        endpoint=f"GET /api/simulate?scenario={scenario}",
+        session_id=sess.session_id,
+    )
+    # Block until done (legacy callers expect synchronous result)
+    job = None
+    for _ in range(300):
+        job = registry.get(job_id)
+        if job is None or job.status in ("done", "failed", "cancelled"):
+            break
+        time.sleep(0.5)
+    store.delete(sess.session_id)
+    if job is None or job.status != "done":
+        err = (job.error or {"message": "unknown"})["message"] if job else "missing"
+        return {"error": err}
+    return job.result
+
+
+@router.post("/cache/clear")
+def clear_cache(request: Request):
+    """Manual vacuum escape hatch. Triggers same cleanup paths the TTL
+    threads run: sessions past TTL, jobs past TTL, audit past retention."""
+    from aisim.api_server.audit import vacuum_old
+
+    sess_store = request.app.state.sessions
+    jobs = request.app.state.jobs
+    duck = request.app.state.db
+    retention = getattr(request.app.state, "audit_retention_days", 30)
+
+    sess_cleaned = sess_store.gc()
+    jobs_cleaned = jobs.gc()
+    audit_cleaned = vacuum_old(duck, retention_days=retention)
+    return {
+        "sessions_cleaned": sess_cleaned,
+        "jobs_cleaned": jobs_cleaned,
+        "audit_rows_cleaned": audit_cleaned,
+    }
