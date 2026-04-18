@@ -128,9 +128,8 @@ def test_cancel_running_job_sets_cancelling_status(ephemeral_db_path, tmp_path):
         # Future already completed; just verify 200 with a terminal status
         resp = client.post(f"/api/jobs/{jid}/cancel")
 
-    assert resp.status_code in (200, 404)  # 404 only if job already finished
-    if resp.status_code == 200:
-        assert resp.json()["status"] in ("cancelling", "cancelled", "done")
+    assert resp.status_code == 200
+    assert resp.json()["status"] in ("cancelling", "cancelled")
 
     # Release the blocked job
     gate.set()

@@ -26,7 +26,6 @@ class Job:
     progress: float | None = None
     result: Any = None
     error: dict[str, Any] | None = None
-    cancel_requested: bool = False
     _future: Future | None = field(default=None, repr=False, compare=False)
 
 
@@ -134,6 +133,8 @@ class JobRegistry:
                     "completed_at = ? WHERE job_id = ?",
                     [json.dumps(error), completed, job_id],
                 )
+                # Cleanup is always performed here regardless of outcome —
+                # this prevents a memory leak if fn() raises unexpectedly.
                 self._futures.pop(job_id, None)
                 self._cancel_flags.pop(job_id, None)
             return
@@ -153,6 +154,8 @@ class JobRegistry:
                     "completed_at = ? WHERE job_id = ?",
                     [_json_or_none(result), completed, job_id],
                 )
+            # Cleanup is always performed here regardless of outcome —
+            # this prevents a memory leak if fn() raises unexpectedly.
             self._futures.pop(job_id, None)
             self._cancel_flags.pop(job_id, None)
 
@@ -179,15 +182,20 @@ class JobRegistry:
             error=_json_parse(row[9]),
         )
 
-    def cancel(self, job_id: str) -> bool:
-        """Cancel a job. Returns True if cancellation was actioned, False if already terminal.
+    def cancel(self, job_id: str) -> str:
+        """Cancel a job. Returns the post-cancel status string.
+
+        Possible return values:
+        - 'cancelled'   — job was pending and future was preempted, or was already cancelled
+        - 'cancelling'  — job was already running; cooperative flag set, _run_job will finalise
+        - 'done'/'failed' — job reached a terminal state before cancel could act
 
         Raises KeyError if the job does not exist.
 
         For queued (pending) jobs, future.cancel() prevents the job from starting
         and status becomes 'cancelled'.  For running jobs, future.cancel() returns
-        False; the cooperative cancel_requested flag is set and status becomes
-        'cancelling'.  The _run_job wrapper checks this flag after fn() returns.
+        False; the cooperative cancel flag is set and status becomes 'cancelling'.
+        The _run_job wrapper checks this flag after fn() returns.
         """
         with self._lock:
             row = self._conn.execute(
@@ -197,7 +205,7 @@ class JobRegistry:
                 raise KeyError(job_id)
             status = row[0]
             if status in ("done", "failed", "cancelled"):
-                return False
+                return status
 
             future = self._futures.get(job_id)
             cancelled_future = future.cancel() if future is not None else True
@@ -212,6 +220,7 @@ class JobRegistry:
                 )
                 self._futures.pop(job_id, None)
                 self._cancel_flags.pop(job_id, None)
+                return "cancelled"
             else:
                 # Job is already running — set cooperative flag; _run_job checks it
                 self._cancel_flags[job_id] = True
@@ -219,7 +228,7 @@ class JobRegistry:
                     "UPDATE jobs SET status = 'cancelling' WHERE job_id = ?",
                     [job_id],
                 )
-        return True
+                return "cancelling"
 
     def gc(self) -> int:
         with self._lock:

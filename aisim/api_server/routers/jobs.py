@@ -39,10 +39,10 @@ def delete_job(job_id: str, request: Request):
     if job is None:
         raise JobNotFoundError(job_id)
     try:
-        cancelled = registry.cancel(job_id)
+        status = registry.cancel(job_id)
     except KeyError:
         raise JobNotFoundError(job_id)
-    return {"cancelled": cancelled, "job_id": job_id}
+    return {"cancelled": status in ("cancelled", "cancelling"), "job_id": job_id, "status": status}
 
 
 @router.post("/jobs/{job_id}/cancel")
@@ -56,8 +56,7 @@ def cancel_job(job_id: str, request: Request):
     """
     registry = request.app.state.jobs
     try:
-        registry.cancel(job_id)
+        status = registry.cancel(job_id)
     except KeyError:
         raise JobNotFoundError(job_id)
-    record = registry.get(job_id)
-    return {"job_id": job_id, "status": record.status}
+    return {"job_id": job_id, "status": status}
