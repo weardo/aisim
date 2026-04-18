@@ -1,16 +1,40 @@
 import { useEffect } from 'react';
 import { Mosaic } from 'react-mosaic-component';
+import { useSearchParams } from 'react-router';
 import 'react-mosaic-component/react-mosaic-component.css';
 import '@blueprintjs/core/lib/css/blueprint.css';
 import { useWorkspaceStore } from '@/state/workspaceStore';
 import { defaultLayouts } from './defaultLayouts';
 import { PanelHost } from './PanelHost';
+import { serializeLayout, deserializeLayout } from './LayoutSerializer';
 
 export function Workspace() {
-  const { layout, setWorkspace, setLayout } = useWorkspaceStore();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const panelParam = searchParams.get('panel');
+  const { layout, panels, setWorkspace, setLayout } = useWorkspaceStore();
+
+  // On mount + when URL changes: pull from URL, or fall back to default.
   useEffect(() => {
-    if (layout === null) setWorkspace(defaultLayouts.overview);
-  }, [layout, setWorkspace]);
+    if (panelParam) {
+      const ws = deserializeLayout(panelParam);
+      if (ws) { setWorkspace(ws); return; }
+    }
+    setWorkspace(defaultLayouts.overview);
+  }, [panelParam, setWorkspace]);
+
+  // Whenever store state changes, write serialized form back to URL.
+  useEffect(() => {
+    if (layout === null && Object.keys(panels).length === 0) return;
+    const serialized = serializeLayout({ layout, panels });
+    if (serialized !== panelParam) {
+      setSearchParams(prev => {
+        const next = new URLSearchParams(prev);
+        next.set('panel', serialized);
+        return next;
+      }, { replace: true });
+    }
+  }, [layout, panels, panelParam, setSearchParams]);
+
   return (
     <div className="mosaic-blueprint-theme bp5-dark" style={{ height: '100%', width: '100%' }}>
       <Mosaic<string>
