@@ -228,3 +228,92 @@ def test_consequence_engine_ignores_allied_with_when_no_domain_handles_it(setup)
     # produces an Economy.gdp effect, there's exactly one Consequence.
     assert len(china_consequences) == 1
     assert china_consequences[0].hop_depth == 1
+
+
+def test_confidence_weighted_by_path_signature_accuracy():
+    """Predictions on a path signature with 90% historical accuracy should
+    have higher weighted confidence than predictions on one with 20% accuracy."""
+    import duckdb
+    from aisim.engine.consequence_engine import ConsequenceEngine
+
+    duck = duckdb.connect(":memory:")
+    duck.execute("""
+        CREATE TABLE path_signature_counts (
+            path_signature VARCHAR PRIMARY KEY,
+            confirmed INT DEFAULT 0, missed INT DEFAULT 0
+        )
+    """)
+    duck.execute(
+        "INSERT INTO path_signature_counts VALUES "
+        "('SANCTIONS_HIGH', 90, 10), ('SANCTIONS_LOW', 20, 80)"
+    )
+    duck.execute("""
+        CREATE TABLE edge_type_counts (
+            edge_type VARCHAR PRIMARY KEY,
+            confirmed INT DEFAULT 0, missed INT DEFAULT 0
+        )
+    """)
+
+    engine = ConsequenceEngine(
+        domains=[],
+        entity_name_lookup=lambda eid: "X",
+        min_weight=1e-10, max_depth=1, confidence_floor=0.0,
+        accuracy_db=duck,
+    )
+    high = engine._weight_confidence(base=0.5, path_signature="SANCTIONS_HIGH")
+    low = engine._weight_confidence(base=0.5, path_signature="SANCTIONS_LOW")
+    assert high > low
+    # high is ~0.5 * 0.9 = 0.45; low is ~0.5 * 0.2 = 0.1
+    assert abs(high - 0.45) < 0.05
+    assert abs(low - 0.1) < 0.05
+
+
+def test_confidence_weighting_no_db_is_noop():
+    from aisim.engine.consequence_engine import ConsequenceEngine
+    engine = ConsequenceEngine(
+        domains=[],
+        entity_name_lookup=lambda eid: "X",
+        min_weight=1e-10, max_depth=1, confidence_floor=0.0,
+    )
+    # No accuracy_db kwarg — should return base unchanged
+    w = engine._weight_confidence(base=0.5, path_signature="ANY")
+    assert w == 0.5
+
+
+def test_confidence_weighting_sparse_signature_falls_through():
+    """A signature with <10 samples should fall back to the edge-type level."""
+    import duckdb
+    from aisim.engine.consequence_engine import ConsequenceEngine
+    duck = duckdb.connect(":memory:")
+    duck.execute("""
+        CREATE TABLE path_signature_counts (
+            path_signature VARCHAR PRIMARY KEY,
+            confirmed INT DEFAULT 0, missed INT DEFAULT 0
+        )
+    """)
+    # Sparse signature with 2 samples
+    duck.execute(
+        "INSERT INTO path_signature_counts VALUES "
+        "('TRADES_WITH|SANCTIONS', 1, 1)"
+    )
+    duck.execute("""
+        CREATE TABLE edge_type_counts (
+            edge_type VARCHAR PRIMARY KEY,
+            confirmed INT DEFAULT 0, missed INT DEFAULT 0
+        )
+    """)
+    duck.execute(
+        "INSERT INTO edge_type_counts VALUES ('TRADES_WITH', 80, 20)"
+    )
+    engine = ConsequenceEngine(
+        domains=[],
+        entity_name_lookup=lambda eid: "X",
+        min_weight=1e-10, max_depth=1, confidence_floor=0.0,
+        accuracy_db=duck,
+    )
+    # Signature has <10 samples → fall back to edge_type (80% accuracy)
+    w = engine._weight_confidence(
+        base=0.5, path_signature="TRADES_WITH|SANCTIONS",
+    )
+    # Should be 0.5 * 0.8 = 0.4 (edge-type fallback)
+    assert abs(w - 0.4) < 0.05

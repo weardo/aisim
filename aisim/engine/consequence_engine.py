@@ -91,6 +91,7 @@ class ConsequenceEngine:
         max_depth: int = 5,
         min_weight: float = 0.05,
         confidence_floor: float = 0.01,
+        accuracy_db=None,
     ) -> None:
         self._domains_by_name: dict[str, "Domain"] = {d.name: d for d in domains}
         self._name_of = entity_name_lookup
@@ -98,6 +99,8 @@ class ConsequenceEngine:
         self.max_depth = max_depth
         self.min_weight = min_weight
         self.confidence_floor = confidence_floor
+        self._accuracy_db = accuracy_db
+        self._accuracy_cache: dict[str, float] = {}
         # Precompute the edge types this engine's domains can produce
         # effects for. Restricts cascade_query to edges that matter,
         # avoiding combinatorial explosion through edge types no domain
@@ -112,6 +115,40 @@ class ConsequenceEngine:
         self._relevant_edge_types = self._classifier.relevant_edge_types(
             implementers
         )
+
+    def _weight_confidence(self, base: float, path_signature: str | None) -> float:
+        """Multiply base confidence by historical accuracy (FastLearner rollup).
+        Falls back: path_signature → leading edge_type → 1.0 (unchanged)."""
+        if self._accuracy_db is None or not path_signature:
+            return base
+        if path_signature in self._accuracy_cache:
+            return base * self._accuracy_cache[path_signature]
+
+        # Primary: path_signature level
+        row = self._accuracy_db.execute(
+            "SELECT CAST(confirmed AS DOUBLE) / NULLIF(confirmed + missed, 0) "
+            "FROM path_signature_counts "
+            "WHERE path_signature = ? AND confirmed + missed >= 10",
+            [path_signature],
+        ).fetchone()
+        accuracy = row[0] if row and row[0] is not None else None
+
+        # Fallback: leading edge type
+        if accuracy is None:
+            leading = path_signature.split("|", 1)[0]
+            try:
+                row = self._accuracy_db.execute(
+                    "SELECT CAST(confirmed AS DOUBLE) / NULLIF(confirmed + missed, 0) "
+                    "FROM edge_type_counts "
+                    "WHERE edge_type = ? AND confirmed + missed >= 10",
+                    [leading],
+                ).fetchone()
+                accuracy = row[0] if row and row[0] is not None else 1.0
+            except Exception:
+                accuracy = 1.0
+
+        self._accuracy_cache[path_signature] = accuracy
+        return base * accuracy
 
     def process(
         self,
@@ -215,6 +252,10 @@ class ConsequenceEngine:
                 component=c.component,
             )
             path_sig = c.path[0] if c.path else ""
+            # Phase 6 Task 10: weight confidence by historical accuracy
+            confidence_weighted = self._weight_confidence(
+                c.confidence, path_sig,
+            )
             affects_rows.append({
                 "event_id": event.event_id,
                 "target_eid": c.entity_eid,
@@ -222,7 +263,7 @@ class ConsequenceEngine:
                 "component": c.component,
                 "field": c.field,
                 "horizon": horizon_category,
-                "confidence": c.confidence,
+                "confidence": confidence_weighted,
                 "hop_depth": c.hop_depth,
                 "path_signature": path_sig,
             })
@@ -233,7 +274,7 @@ class ConsequenceEngine:
                 "field": c.field,
                 "impact": c.impact,
                 "horizon_days": horizon_days,
-                "confidence": c.confidence,
+                "confidence": confidence_weighted,
                 "path_signature": path_sig,
                 "created_tick": event.time,
                 "pending_until_tick": pending_until,
