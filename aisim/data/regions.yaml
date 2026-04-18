@@ -1,0 +1,57 @@
+# Macro-region definitions for Phase 6 region_accuracy rollup.
+# A country may appear in multiple regions.
+NATO:
+  - usa
+  - canada
+  - uk
+  - france
+  - germany
+  - italy
+  - spain
+  - netherlands
+  - poland
+  - turkey
+  - norway
+  - belgium
+BRICS:
+  - brazil
+  - russia
+  - india
+  - china
+  - south_africa
+  - iran_islamic_rep
+  - uae
+  - egypt
+  - ethiopia
+EU:
+  - france
+  - germany
+  - italy
+  - spain
+  - netherlands
+  - poland
+  - belgium
+  - austria
+  - sweden
+  - portugal
+  - greece
+ASEAN:
+  - thailand
+  - viet_nam
+  - indonesia
+  - malaysia
+  - philippines
+  - singapore
+  - cambodia
+MENA:
+  - saudi_arabia
+  - uae
+  - iran_islamic_rep
+  - israel
+  - iraq
+  - egypt
+  - syrian_arab_republic
+  - jordan
+  - lebanon
+  - libya
+  - yemen_rep
