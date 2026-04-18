@@ -22,6 +22,27 @@ def main(argv: list[str] | None = None) -> None:
     ingest_parser = subparsers.add_parser("ingest", help="Fetch real-world events from GDELT")
     ingest_parser.add_argument("--days", type=int, default=1, help="Days back to fetch")
     ingest_parser.add_argument("--output", default="data/events/live", help="Output directory")
+    ingest_parser.add_argument("--archive", type=str, default=None,
+                               help="Output Parquet archive directory")
+    ingest_parser.add_argument("--follow", action="store_true",
+                               help="Keep polling; sleep --interval between fetches")
+    ingest_parser.add_argument("--interval", type=int, default=900,
+                               help="Seconds between fetches in --follow mode")
+    ingest_parser.add_argument("--report-unmapped", action="store_true",
+                               help="Print unmapped country codes")
+
+    match_parser = subparsers.add_parser("match-predictions",
+                                         help="Match predictions against GDELT observations")
+    match_parser.add_argument("scenario", type=str)
+    match_parser.add_argument("archive", type=str)
+
+    recal_parser = subparsers.add_parser("recalibrate",
+                                         help="Run slow-learning recalibration")
+    recal_parser.add_argument("scenario", type=str)
+    recal_parser.add_argument("archive", type=str)
+    recal_parser.add_argument("--n-calls", type=int, default=25)
+    recal_parser.add_argument("--quick", action="store_true",
+                              help="Override n_calls to 5 for fast iteration")
 
     cal_parser = subparsers.add_parser("calibrate", help="Auto-calibrate coefficients against target data")
     cal_parser.add_argument("scenario", help="Path to replay scenario YAML")
@@ -39,10 +60,104 @@ def main(argv: list[str] | None = None) -> None:
     elif args.command == "calibrate":
         _cmd_calibrate(args)
     elif args.command == "ingest":
-        _cmd_ingest(args)
+        handle_ingest(args)
+    elif args.command == "match-predictions":
+        handle_match_predictions(args)
+    elif args.command == "recalibrate":
+        handle_recalibrate(args)
     else:
         parser.print_help()
         sys.exit(1)
+
+
+def handle_ingest(args) -> None:
+    from aisim.data.gdelt import fetch_recent_events, report_unmapped
+    from aisim.evolution.gdelt_archive import GDELTArchive
+    from datetime import date
+    import time
+
+    def _once() -> None:
+        events = fetch_recent_events(days_back=args.days)
+        if getattr(args, "report_unmapped", False):
+            report = report_unmapped(events)
+            print(f"Total: {report['total_events']}, "
+                  f"Unmapped: {report['unmapped_events']}")
+            print("Top unmapped codes:")
+            for code, count in report["top_unmapped_codes"]:
+                print(f"  {code}: {count}")
+        if getattr(args, "archive", None):
+            archive = GDELTArchive(args.archive)
+            by_date: dict = {}
+            for e in events:
+                d = e.get("date")
+                by_date.setdefault(d, []).append(e)
+            for d, day_events in by_date.items():
+                archive.write(day_events, date.fromisoformat(d))
+            print(f"Archived {len(events)} events to {args.archive}")
+
+    if getattr(args, "follow", False):
+        while True:
+            _once()
+            time.sleep(args.interval)
+    else:
+        _once()
+
+
+def handle_match_predictions(args) -> None:
+    import duckdb
+    from aisim.evolution.gdelt_archive import GDELTArchive
+    from aisim.evolution.impact_table import ImpactTable
+    from aisim.evolution.prediction_matcher import PredictionMatcher
+    from aisim.evolution.fast_learner import FastLearner
+    from aisim.scenario import Scenario
+    from aisim.world import World
+
+    scenario = Scenario.load(args.scenario)
+    world = World.from_scenario(args.scenario)
+    world.quiet = True
+    world.run()
+    archive = GDELTArchive(args.archive)
+    dates = archive.list_dates()
+    if not dates:
+        print("Archive empty; nothing to match.")
+        world.cleanup()
+        return
+    observations = list(archive.read(dates[0], dates[-1]))
+
+    duck = duckdb.connect(":memory:")
+    table = ImpactTable(duck_conn=duck)
+    fast = FastLearner(duck_conn=duck)
+    matcher = PredictionMatcher(graph=world.graph, impact_table=table)
+    report = matcher.match(
+        observations=observations,
+        current_tick=float(scenario.duration_ticks),
+    )
+    fast.update(report)
+    print(f"Confirmed: {len(report.confirmed)}")
+    print(f"Missed: {len(report.missed)}")
+    print(f"Surprise: {len(report.surprise)}")
+    print(f"Pending: {len(report.pending)}")
+    print(f"Accuracy: {report.accuracy():.2%}")
+    world.cleanup()
+
+
+def handle_recalibrate(args) -> None:
+    import duckdb
+    from aisim.evolution.slow_calibrator import SlowCalibrator
+
+    n_calls = 5 if args.quick else args.n_calls
+    duck = duckdb.connect(":memory:")
+    calibrator = SlowCalibrator(duck_conn=duck)
+    report = calibrator.recalibrate(
+        scenario_path=args.scenario,
+        archive_path=args.archive,
+        n_calls=n_calls,
+    )
+    print(f"Before loss: {report.before_loss:.4f}")
+    print(f"After loss:  {report.after_loss:.4f}")
+    print(f"Changed coefficients: {len(report.changed_coefficients)}")
+    for name, (old, new) in report.changed_coefficients.items():
+        print(f"  {name}: {old:.4f} -> {new:.4f}")
 
 
 def _cmd_run(args) -> None:
@@ -173,7 +288,3 @@ def _cmd_calibrate(args) -> None:
     print(f"Results saved to {args.output}/")
 
 
-def _cmd_ingest(args) -> None:
-    from aisim.data.gdelt import ingest_latest
-    count = ingest_latest(days_back=args.days, output_dir=args.output)
-    print(f"Ingested {count} events from GDELT")
