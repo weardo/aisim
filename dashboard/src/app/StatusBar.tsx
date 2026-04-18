@@ -1,9 +1,15 @@
-import { useParams } from 'react-router';
+import { useParams, useNavigate } from 'react-router';
 import { useCalibrationStatus } from '@/api/queries/useCalibration';
+import { useSession } from '@/api/queries/useSession';
+import { useJob } from '@/api/queries/useJob';
 
 export function StatusBar() {
   const { sessionId, tick } = useParams<{ sessionId?: string; tick?: string }>();
+  const navigate = useNavigate();
   const { data: cal } = useCalibrationStatus();
+  const { data: session } = useSession(sessionId);
+  const jobId = (session as unknown as { job_id?: string })?.job_id ?? null;
+  const { data: job } = useJob(jobId);
 
   return (
     <footer
@@ -14,17 +20,45 @@ export function StatusBar() {
         fontSize: 12, color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)',
       }}
     >
-      {sessionId ? (
+      {session ? (
         <>
-          <span>● <code>{sessionId.slice(-4)}</code></span>
-          {tick !== undefined && <span>tick {tick}</span>}
+          <span>
+            ● <span style={{ color: statusColor(session.status) }}>{session.status}</span>
+            {' · '}tick {tick ?? session.current_tick}/{session.total_ticks}
+          </span>
+          {cal && (
+            <button
+              type="button"
+              onClick={() => navigate(`/s/${sessionId}`)}
+              style={ghostBtn}
+            >
+              cal {(cal.total_confirmed / Math.max(1, cal.total_confirmed + cal.total_missed)).toFixed(3)}
+            </button>
+          )}
+          {job && job.status === 'running' && (
+            <span style={{ color: 'var(--text-accent)' }}>
+              running {Math.round(job.progress * 100)}%
+            </span>
+          )}
         </>
       ) : (
         <span>idle</span>
       )}
-      <span style={{ marginLeft: 'auto' }}>
-        {cal && `cal ${(cal.total_confirmed / (cal.total_confirmed + cal.total_missed || 1)).toFixed(3)}`}
-      </span>
     </footer>
   );
+}
+
+const ghostBtn: React.CSSProperties = {
+  background: 'transparent', border: '1px solid var(--border-subtle)',
+  color: 'var(--text-secondary)', padding: '2px 8px', borderRadius: 3,
+  cursor: 'pointer', fontSize: 11, fontFamily: 'var(--font-mono)',
+};
+
+function statusColor(s: string) {
+  switch (s) {
+    case 'running': return 'var(--text-accent)';
+    case 'complete': return 'var(--text-success)';
+    case 'failed': return 'var(--text-error)';
+    default: return 'var(--text-muted)';
+  }
 }
