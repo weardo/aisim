@@ -215,8 +215,21 @@ def get_state_at_tick(
     Components come from the nearest ECS checkpoint <= ``tick``.
     Relationships come from the graph temporal view at ``tick``.
     Both degrade gracefully to empty lists on error.
+
+    Responses are cached by ``(session_id, tick)`` in the per-process LRU
+    cache on ``app.state.state_cache`` (max 1000 entries).  Error responses
+    are never cached so transient failures can be retried.  The cache is
+    invalidated when the session is deleted.
     """
     sess = _require_session(request, session_id)
+
+    # ------------------------------------------------------------------
+    # Cache check — serve from memory if available
+    # ------------------------------------------------------------------
+    cache = request.app.state.state_cache
+    cached = cache.get(session_id, tick)
+    if cached is not None:
+        return cached
 
     try:
         world = sess.get_world()
@@ -273,6 +286,7 @@ def get_state_at_tick(
     except Exception as exc:
         # Graceful degradation — return a valid but empty Snapshot so the
         # dashboard doesn't crash; the error field is informational.
+        # Do NOT cache error responses — allow retry to succeed.
         return {
             "session_id": session_id,
             "branch_id": branch_id,
@@ -282,10 +296,12 @@ def get_state_at_tick(
             "error": str(exc),
         }
 
-    return {
+    response = {
         "session_id": session_id,
         "branch_id": branch_id,
         "tick": tick,
         "entities": entities,
         "relationships": relationships,
     }
+    cache.put(session_id, tick, response)
+    return response

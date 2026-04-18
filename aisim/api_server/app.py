@@ -12,6 +12,7 @@ from aisim.api_server.db import init_schema, open_connection
 from aisim.api_server.errors import install_exception_handlers
 from aisim.api_server.jobs import JobRegistry
 from aisim.api_server.sessions import SessionStore
+from aisim.api_server.state_cache import StateCache
 
 
 def _env(name: str, default: str) -> str:
@@ -68,6 +69,7 @@ def create_app(
     app.state.jobs = jobs
     app.state.audit_queue = audit_queue
     app.state.audit_retention_days = audit_retention
+    app.state.state_cache = StateCache()
 
     app.add_middleware(
         CORSMiddleware,

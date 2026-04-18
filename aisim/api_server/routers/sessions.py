@@ -51,6 +51,9 @@ def delete_session(session_id: str, request: Request):
     if store.get(session_id) is None:
         raise SessionNotFoundError(session_id)
     store.delete(session_id)
+    # Evict all cached state snapshots for this session so stale data is
+    # not served if the session_id is ever reused.
+    request.app.state.state_cache.invalidate_session(session_id)
     return {"deleted": True, "session_id": session_id}
 
 
