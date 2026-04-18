@@ -314,7 +314,7 @@ class ConsequenceEngine:
             origin_eid=origin_eid,
             max_depth=self.max_depth,
             min_weight=self.min_weight,
-            edge_type_filter=None,  # traverse all edge types
+            edge_type_filter=self._relevant_edge_types or None,
         )
 
         # Deduplicate: keep strongest-magnitude per (affected_eid, component, field).
