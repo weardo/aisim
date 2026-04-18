@@ -1,0 +1,34 @@
+:root {
+  color-scheme: dark;
+  --bg-app: #0b0d12;
+  --bg-panel: #12151d;
+  --bg-tile: #171a23;
+  --bg-hover: #1e222d;
+  --bg-selected: #2a3042;
+  --border-subtle: #232836;
+  --border-strong: #2f3547;
+  --text-primary: #e6e8ef;
+  --text-secondary: #9099aa;
+  --text-muted: #5c6374;
+  --text-accent: #7aa9ff;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Override react-mosaic Blueprint dark styles where needed */
+.mosaic-blueprint-theme.bp5-dark { background: var(--bg-app); }
+.mosaic-blueprint-theme .mosaic-window { background: var(--bg-tile); border: 1px solid var(--border-subtle); }
+.mosaic-blueprint-theme .mosaic-window-toolbar { background: var(--bg-panel); height: 32px; }
