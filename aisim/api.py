@@ -136,3 +136,64 @@ def compare_branches(
 ) -> BranchDiff:
     """Return a diff of entity/edge state between two branches at *tick*."""
     return bm.compare_branches(branch_a_id, branch_b_id, tick=tick)
+
+
+# ---------------------------------------------------------------------------
+# Phase 6 evolution loop API
+# ---------------------------------------------------------------------------
+
+def match_predictions(world, archive_path: str, current_tick: float | None = None):
+    """Match world's pending predictions against archive observations.
+    Returns MatchReport."""
+    import duckdb
+    from aisim.evolution.gdelt_archive import GDELTArchive
+    from aisim.evolution.impact_table import ImpactTable
+    from aisim.evolution.prediction_matcher import PredictionMatcher, MatchReport
+
+    archive = GDELTArchive(archive_path)
+    dates = archive.list_dates()
+    if not dates:
+        return MatchReport()
+    observations = list(archive.read(dates[0], dates[-1]))
+    duck = duckdb.connect(":memory:")
+    table = ImpactTable(duck_conn=duck)
+    matcher = PredictionMatcher(graph=world.graph, impact_table=table)
+    tick = current_tick if current_tick is not None else float(
+        world.scenario.duration_ticks,
+    )
+    return matcher.match(observations=observations, current_tick=tick)
+
+
+def recalibrate(scenario_path: str, archive_path: str, n_calls: int = 25):
+    """Run SlowCalibrator against the scenario and archive."""
+    import duckdb
+    from aisim.evolution.slow_calibrator import SlowCalibrator
+    duck = duckdb.connect(":memory:")
+    return SlowCalibrator(duck_conn=duck).recalibrate(
+        scenario_path=scenario_path,
+        archive_path=archive_path,
+        n_calls=n_calls,
+    )
+
+
+def evolution_status(duck_conn) -> dict:
+    """Report aggregate evolution-loop health from a DuckDB connection
+    that has FastLearner + ImpactTable schemas."""
+    total_confirmed = duck_conn.execute(
+        "SELECT COALESCE(SUM(confirmed), 0) FROM path_signature_counts"
+    ).fetchone()[0]
+    total_missed = duck_conn.execute(
+        "SELECT COALESCE(SUM(missed), 0) FROM path_signature_counts"
+    ).fetchone()[0]
+    total_counters = 0
+    try:
+        total_counters = duck_conn.execute(
+            "SELECT COUNT(*) FROM match_counters"
+        ).fetchone()[0]
+    except Exception:
+        pass
+    return {
+        "total_confirmed": int(total_confirmed),
+        "total_missed": int(total_missed),
+        "learned_counter_rows": int(total_counters),
+    }
