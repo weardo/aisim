@@ -1,23 +1,40 @@
-import { useParams } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
 import ReactECharts from 'echarts-for-react';
 import { useSessionEvents } from '@/api/queries/useSessionEvents';
 import { useSession } from '@/api/queries/useSession';
+import { useWorkspaceStore } from '@/state/workspaceStore';
 import { buildTimelineOption } from './buildTimelineOption';
+import { TimelineScrubber } from './TimelineScrubber';
 
 interface ViewProps { params: Record<string, unknown>; }
 
 export function TimelineView(_: ViewProps) {
-  const { sessionId, tick } = useParams<{ sessionId?: string; tick?: string }>();
-  const t = Number(tick ?? 0);
+  const { sessionId, branchId, tick } = useParams<{ sessionId?: string; branchId?: string; tick?: string }>();
+  const navigate = useNavigate();
+  const dragTick = useWorkspaceStore(s => s.dragTick);
+  const setDragTick = useWorkspaceStore(s => s.setDragTick);
+  const urlTick = Number(tick ?? 0);
+  const displayTick = dragTick ?? urlTick;
   const { data: session } = useSession(sessionId);
   const totalTicks = session?.total_ticks ?? 100;
   const { data: events } = useSessionEvents(sessionId, 0, totalTicks);
-  const option = buildTimelineOption({
-    events: events ?? [], currentTick: t, totalTicks,
-  });
+  const option = buildTimelineOption({ events: events ?? [], currentTick: displayTick, totalTicks });
+
+  const commit = (v: number) => {
+    setDragTick(null);
+    const b = branchId ?? 'main';
+    navigate(`/s/${sessionId}/b/${b}/t/${v}`, { replace: true });
+  };
+
   return (
-    <div style={{ padding: 8, height: '100%' }}>
-      <ReactECharts option={option} style={{ height: '100%', width: '100%' }} />
+    <div style={{ padding: 8, height: '100%', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ flex: 1 }}>
+        <ReactECharts option={option} style={{ height: '100%', width: '100%' }} />
+      </div>
+      <TimelineScrubber
+        value={displayTick} min={0} max={totalTicks}
+        onChange={setDragTick} onCommit={commit}
+      />
     </div>
   );
 }
