@@ -4,11 +4,9 @@ import { NetworkView } from './network/NetworkView';
 import { EntityView } from './entity/EntityView';
 import { BranchesView } from './branches/BranchesView';
 import { ConsequencesView } from './consequences/ConsequencesView';
+import { AccuracyView } from './accuracy/AccuracyView';
 
 interface ViewProps { params: Record<string, unknown>; }
-
-const Placeholder = (name: string) => (props: ViewProps) =>
-  <div style={{ padding: 16, color: 'var(--text-muted)' }}>{name} view ({JSON.stringify(props.params)})</div>;
 
 export const viewRegistry: Record<ViewKind, React.FC<ViewProps>> = {
   timeline: TimelineView,
@@ -16,5 +14,5 @@ export const viewRegistry: Record<ViewKind, React.FC<ViewProps>> = {
   consequences: ConsequencesView,
   branches: BranchesView,
   entity: EntityView,
-  accuracy: Placeholder('Accuracy'),
+  accuracy: AccuracyView,
 };
