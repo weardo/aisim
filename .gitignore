@@ -7,3 +7,6 @@ build/
 .venv/
 *.parquet
 .pytest_cache/
+
+# Brainstorming companion workspace
+.superpowers/
