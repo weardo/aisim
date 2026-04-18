@@ -3,6 +3,7 @@ import { TimelineView } from './timeline/TimelineView';
 import { NetworkView } from './network/NetworkView';
 import { EntityView } from './entity/EntityView';
 import { BranchesView } from './branches/BranchesView';
+import { ConsequencesView } from './consequences/ConsequencesView';
 
 interface ViewProps { params: Record<string, unknown>; }
 
@@ -12,7 +13,7 @@ const Placeholder = (name: string) => (props: ViewProps) =>
 export const viewRegistry: Record<ViewKind, React.FC<ViewProps>> = {
   timeline: TimelineView,
   network: NetworkView,
-  consequences: Placeholder('Consequences'),
+  consequences: ConsequencesView,
   branches: BranchesView,
   entity: EntityView,
   accuracy: Placeholder('Accuracy'),
