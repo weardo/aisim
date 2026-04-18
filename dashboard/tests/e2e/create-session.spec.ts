@@ -5,18 +5,40 @@ test('create session and land in workspace', async ({ page }) => {
     const url = route.request().url();
     const method = route.request().method();
 
-    if (url.includes('/api/sessions') && method === 'POST') {
-      await route.fulfill({ json: { session_id: 'ses_e2e', job_id: 'job_e2e' } });
+    // Two-step create flow: POST /session then POST /session/{id}/simulate
+    if (url.endsWith('/api/session') && method === 'POST') {
+      await route.fulfill({ json: {
+        session_id: 'ses_e2e', scenario: 'baseline',
+        scenario_path: 'scenarios/baseline.yaml',
+        created_at: '2026-04-18T10:00:00Z',
+        last_touched_at: '2026-04-18T10:00:00Z',
+        expires_at: '2026-04-18T10:30:00Z',
+        branch_count: 0, world_rehydrated: false,
+      } });
+      return;
+    }
+    if (url.includes('/api/session/ses_e2e/simulate') && method === 'POST') {
+      await route.fulfill({ json: { job_id: 'job_e2e' } });
       return;
     }
     if (url.includes('/api/scenarios')) {
-      await route.fulfill({ json: { scenarios: ['baseline', 'taiwan-2027'] } });
+      await route.fulfill({ json: { scenarios: ['baseline', 'taiwan_crisis'] } });
       return;
     }
-    if (url.includes('/api/sessions/ses_e2e')) {
+    if (url.includes('/api/session/ses_e2e')) {
       await route.fulfill({ json: {
-        id: 'ses_e2e', scenario: 'baseline', status: 'complete',
-        created_at: '2026-04-18T10:00:00Z', current_tick: 100, total_ticks: 100,
+        session_id: 'ses_e2e', scenario: 'baseline',
+        scenario_path: 'scenarios/baseline.yaml',
+        created_at: '2026-04-18T10:00:00Z',
+        last_touched_at: '2026-04-18T10:00:00Z',
+        expires_at: '2026-04-18T10:30:00Z',
+        branch_count: 0, world_rehydrated: false,
+      } });
+      return;
+    }
+    if (url.includes('/api/job/job_e2e')) {
+      await route.fulfill({ json: {
+        id: 'job_e2e', kind: 'run', status: 'done', progress: 1,
       } });
       return;
     }
