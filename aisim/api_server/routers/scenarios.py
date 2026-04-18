@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import json
+import logging
+import uuid
+
 from fastapi import APIRouter, Request
 
 from aisim.api_server.errors import SessionNotFoundError
 from aisim.api_server.schemas import AnalyzeEventRequest, SimulateRequest
 
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -18,17 +23,64 @@ def _require_session(request: Request, session_id: str):
     return sess
 
 
+def _json_dumps_safe(obj) -> str:
+    """Serialise *obj* to a JSON string. Falls back to str() for non-serialisable fields."""
+    if obj is None:
+        return "{}"
+    try:
+        return json.dumps(obj, default=str)
+    except Exception:
+        return "{}"
+
+
 @router.post("/session/{session_id}/simulate", status_code=202)
 def simulate(session_id: str, req: SimulateRequest, request: Request):
     sess = _require_session(request, session_id)
     registry = request.app.state.jobs
+    duck = request.app.state.db  # captured here; cursor opened per-run in worker thread
 
     def _run():
         world = sess.get_world()
         world.quiet = True
-        if req.duration_ticks is not None:
-            world.scenario.duration_ticks = req.duration_ticks
-        world.run()
+
+        # Open a per-run DuckDB cursor so the worker thread doesn't share the
+        # main connection's active query state with other threads.
+        cur = duck.cursor()
+
+        def _persist(event) -> None:
+            try:
+                event_id = str(
+                    getattr(event, "event_id", None)
+                    or f"{session_id}:{event.time}:{event.event_type}:{uuid.uuid4().hex[:8]}"
+                )
+                cur.execute(
+                    "INSERT OR IGNORE INTO session_events "
+                    "(event_id, session_id, tick, event_type, payload_json) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    [
+                        event_id,
+                        session_id,
+                        int(event.time),
+                        str(event.event_type),
+                        _json_dumps_safe(getattr(event, "payload", None)),
+                    ],
+                )
+            except Exception:
+                logger.debug(
+                    "session_events insert failed for session %s tick %s",
+                    session_id,
+                    getattr(event, "time", "?"),
+                    exc_info=True,
+                )
+
+        world._event_sink = _persist
+        try:
+            if req.duration_ticks is not None:
+                world.scenario.duration_ticks = req.duration_ticks
+            world.run()
+        finally:
+            world._event_sink = None
+
         return {
             "scenario": sess.scenario,
             "duration_ticks": world.scenario.duration_ticks,

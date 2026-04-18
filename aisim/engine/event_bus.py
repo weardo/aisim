@@ -39,12 +39,29 @@ class EventBus:
 
     def __init__(self) -> None:
         self._subscribers: dict[str, list[EventHandler]] = {}
+        self._global_subscribers: list[EventHandler] = []
 
     def subscribe(self, event_type: str, handler: EventHandler) -> None:
         if event_type not in self._subscribers:
             self._subscribers[event_type] = []
         self._subscribers[event_type].append(handler)
 
+    def subscribe_all(self, handler: EventHandler) -> None:
+        """Register a handler that receives every published event regardless of type."""
+        self._global_subscribers.append(handler)
+
+    def unsubscribe_all(self, handler: EventHandler) -> None:
+        """Remove a previously registered global handler (no-op if not found)."""
+        try:
+            self._global_subscribers.remove(handler)
+        except ValueError:
+            pass
+
     def publish(self, event: SimEvent) -> None:
         for handler in self._subscribers.get(event.event_type, []):
             handler(event)
+        for handler in list(self._global_subscribers):
+            try:
+                handler(event)
+            except Exception:
+                pass

@@ -1,10 +1,22 @@
 from __future__ import annotations
 
+import time
 import uuid
 
 from fastapi.testclient import TestClient
 
 from aisim.api_server.app import create_app
+
+
+def _wait_job(client, job_id, timeout=60):
+    """Poll /api/job/{job_id} until the job reaches a terminal state."""
+    for _ in range(timeout * 4):
+        resp = client.get(f"/api/job/{job_id}")
+        data = resp.json()
+        if data["status"] in ("done", "failed", "cancelled"):
+            return data
+        time.sleep(0.25)
+    raise AssertionError(f"Job {job_id} did not complete within {timeout}s")
 
 
 def _client(ephemeral_db_path, tmp_path):
@@ -143,3 +155,44 @@ def test_events_range_missing_to_tick_returns_422(ephemeral_db_path, tmp_path):
                       json={"scenario_path": "scenarios/baseline.yaml"}).json()["session_id"]
     resp = client.get(f"/api/sessions/{sid}/events?from_tick=0")
     assert resp.status_code == 422
+
+
+def test_simulate_persists_events_to_session_events(ephemeral_db_path, tmp_path):
+    """E2E: simulate writes SimEvent rows into session_events so TimelineView has dots."""
+    app = create_app(db_path=ephemeral_db_path,
+                     branches_root=str(tmp_path / "branches"))
+    client = TestClient(app)
+
+    # 1. Create session
+    sid = client.post(
+        "/api/session", json={"scenario_path": "scenarios/baseline.yaml"},
+    ).json()["session_id"]
+
+    # 2. Run simulation for 10 ticks
+    job_resp = client.post(
+        f"/api/session/{sid}/simulate", json={"duration_ticks": 10},
+    )
+    assert job_resp.status_code == 202
+    job_id = job_resp.json()["job_id"]
+
+    # 3. Poll until done
+    result = _wait_job(client, job_id)
+    assert result["status"] == "done", f"Simulation failed: {result.get('error')}"
+
+    # 4. Fetch events for the full tick window
+    events_resp = client.get(f"/api/sessions/{sid}/events?from_tick=0&to_tick=10")
+    assert events_resp.status_code == 200
+    events = events_resp.json()["events"]
+
+    # 5. At least 1 event row must have been written during the 10-tick run
+    assert len(events) > 0, (
+        "Expected at least 1 event row in session_events after a 10-tick simulation, "
+        f"but got 0. Check that EventBus.subscribe_all wires correctly."
+    )
+
+    # Verify response shape
+    for e in events:
+        assert "tick" in e
+        assert "event_id" in e
+        assert "event_type" in e
+        assert "payload" in e

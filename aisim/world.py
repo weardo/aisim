@@ -6,7 +6,7 @@ import os
 import shutil
 import threading
 import tempfile
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 if TYPE_CHECKING:
     from aisim.engine.branch_manager import BranchManager
@@ -177,6 +177,13 @@ class World:
 
         self._event_persist_buffer: list[dict] = []
         self._event_persist_flush_threshold: int = 50
+
+        # Optional per-run sink called for every SimEvent pulled from the
+        # stream before dispatch.  Set by the API server simulate endpoint
+        # to persist rows into the session_events DuckDB table.
+        # Signature: (SimEvent) -> None.  Exceptions are silently swallowed
+        # so a bad sink can never break the simulation.
+        self._event_sink: "Callable[[SimEvent], None] | None" = None
 
         # Track which entity names are nations (not trade/alliance entities)
         self._nation_names: list[str] = []
@@ -624,6 +631,13 @@ class World:
             event = self.stream.next()
             if event is None:
                 break
+
+            # Optional external sink (e.g. API server persisting to session_events).
+            if self._event_sink is not None:
+                try:
+                    self._event_sink(event)
+                except Exception:
+                    pass
 
             # Phase 4: Trigger periodic checkpoints when the NEXT event's
             # tick is strictly past the next scheduled checkpoint. At that
