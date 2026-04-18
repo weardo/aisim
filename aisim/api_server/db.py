@@ -46,12 +46,21 @@ CREATE TABLE IF NOT EXISTS api_audit_log (
     request_summary VARCHAR,
     response_summary VARCHAR
 );
+
+CREATE TABLE IF NOT EXISTS session_events (
+    event_id   VARCHAR PRIMARY KEY,
+    session_id VARCHAR NOT NULL,
+    tick       INTEGER NOT NULL,
+    event_type VARCHAR NOT NULL,
+    payload_json VARCHAR
+);
 """
 
 _INDEX_SQL = """
 CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON api_audit_log(timestamp);
 CREATE INDEX IF NOT EXISTS idx_audit_session   ON api_audit_log(session_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_session    ON jobs(session_id);
+CREATE INDEX IF NOT EXISTS idx_events_session_tick ON session_events(session_id, tick);
 """
 
 

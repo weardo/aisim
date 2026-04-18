@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import uuid
+
 from fastapi.testclient import TestClient
 
 from aisim.api_server.app import create_app
@@ -9,6 +11,25 @@ def _client(ephemeral_db_path, tmp_path):
     app = create_app(db_path=ephemeral_db_path,
                      branches_root=str(tmp_path / "branches"))
     return TestClient(app)
+
+
+def _seed_events(duck, session_id: str, ticks_and_types: list[tuple[int, str]]) -> None:
+    """Insert dummy rows into session_events for endpoint testing."""
+    duck.execute("""
+        CREATE TABLE IF NOT EXISTS session_events (
+            event_id  VARCHAR PRIMARY KEY,
+            session_id VARCHAR NOT NULL,
+            tick      INTEGER NOT NULL,
+            event_type VARCHAR NOT NULL,
+            payload_json VARCHAR
+        )
+    """)
+    for tick, event_type in ticks_and_types:
+        duck.execute(
+            "INSERT INTO session_events (event_id, session_id, tick, event_type, payload_json) "
+            "VALUES (?, ?, ?, ?, ?)",
+            [uuid.uuid4().hex, session_id, tick, event_type, "{}"],
+        )
 
 
 def test_create_session_returns_id_and_expiry(ephemeral_db_path, tmp_path):
@@ -46,3 +67,79 @@ def test_delete_session_removes_it(ephemeral_db_path, tmp_path):
     assert resp.status_code == 200
     resp2 = client.get(f"/api/session/{c['session_id']}")
     assert resp2.status_code == 404
+
+
+def test_events_range_returns_windowed_events(ephemeral_db_path, tmp_path):
+    app = create_app(db_path=ephemeral_db_path,
+                     branches_root=str(tmp_path / "branches"))
+    # Create a session so session_id is valid
+    client = TestClient(app)
+    sid = client.post("/api/session",
+                      json={"scenario_path": "scenarios/baseline.yaml"}).json()["session_id"]
+    # Seed events spanning ticks 1..30
+    _seed_events(app.state.db, sid, [
+        (5, "trade_shock"), (10, "election"), (15, "crisis"),
+        (20, "recovery"), (25, "summit"), (30, "ceasefire"),
+    ])
+    resp = client.get(f"/api/sessions/{sid}/events?from_tick=10&to_tick=20")
+    assert resp.status_code == 200
+    events = resp.json()["events"]
+    # Only ticks 10..20 should be returned
+    assert len(events) == 3
+    assert all(10 <= e["tick"] <= 20 for e in events)
+    # Response shape must include required keys
+    for e in events:
+        assert "tick" in e
+        assert "event_id" in e
+        assert "event_type" in e
+        assert "payload" in e
+
+
+def test_events_range_filters_by_session_id(ephemeral_db_path, tmp_path):
+    app = create_app(db_path=ephemeral_db_path,
+                     branches_root=str(tmp_path / "branches"))
+    client = TestClient(app)
+    sid1 = client.post("/api/session",
+                       json={"scenario_path": "scenarios/baseline.yaml"}).json()["session_id"]
+    sid2 = client.post("/api/session",
+                       json={"scenario_path": "scenarios/baseline.yaml"}).json()["session_id"]
+    _seed_events(app.state.db, sid1, [(10, "event_a"), (15, "event_b")])
+    _seed_events(app.state.db, sid2, [(10, "event_x"), (15, "event_y")])
+    resp = client.get(f"/api/sessions/{sid1}/events?from_tick=0&to_tick=20")
+    assert resp.status_code == 200
+    events = resp.json()["events"]
+    # Should only return sid1's events, not sid2's
+    assert len(events) == 2
+    assert all(e["event_type"] in ("event_a", "event_b") for e in events)
+
+
+def test_events_range_empty_window_returns_empty_list(ephemeral_db_path, tmp_path):
+    app = create_app(db_path=ephemeral_db_path,
+                     branches_root=str(tmp_path / "branches"))
+    client = TestClient(app)
+    sid = client.post("/api/session",
+                      json={"scenario_path": "scenarios/baseline.yaml"}).json()["session_id"]
+    _seed_events(app.state.db, sid, [(5, "trade_shock"), (10, "election")])
+    resp = client.get(f"/api/sessions/{sid}/events?from_tick=50&to_tick=100")
+    assert resp.status_code == 200
+    assert resp.json()["events"] == []
+
+
+def test_events_range_invalid_window_returns_422(ephemeral_db_path, tmp_path):
+    app = create_app(db_path=ephemeral_db_path,
+                     branches_root=str(tmp_path / "branches"))
+    client = TestClient(app)
+    sid = client.post("/api/session",
+                      json={"scenario_path": "scenarios/baseline.yaml"}).json()["session_id"]
+    resp = client.get(f"/api/sessions/{sid}/events?from_tick=50&to_tick=10")
+    assert resp.status_code == 422
+
+
+def test_events_range_missing_to_tick_returns_422(ephemeral_db_path, tmp_path):
+    app = create_app(db_path=ephemeral_db_path,
+                     branches_root=str(tmp_path / "branches"))
+    client = TestClient(app)
+    sid = client.post("/api/session",
+                      json={"scenario_path": "scenarios/baseline.yaml"}).json()["session_id"]
+    resp = client.get(f"/api/sessions/{sid}/events?from_tick=0")
+    assert resp.status_code == 422

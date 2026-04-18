@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from aisim.api_server.errors import SessionNotFoundError
 from aisim.api_server.schemas import CreateSessionRequest
@@ -52,3 +52,41 @@ def delete_session(session_id: str, request: Request):
         raise SessionNotFoundError(session_id)
     store.delete(session_id)
     return {"deleted": True, "session_id": session_id}
+
+
+@router.get("/sessions/{session_id}/events")
+def get_events_range(
+    session_id: str,
+    request: Request,
+    from_tick: int = Query(0, ge=0),
+    to_tick: int = Query(..., ge=0),
+):
+    """Return events for a session within the tick window [from_tick, to_tick].
+
+    Used by the TimelineView swimlane to fetch a windowed event stream.
+    Returns 422 if to_tick < from_tick.
+    """
+    if to_tick < from_tick:
+        raise HTTPException(
+            status_code=422,
+            detail="to_tick must be >= from_tick",
+        )
+    duck = request.app.state.db
+    rows = duck.execute(
+        "SELECT tick, event_id, event_type, payload_json "
+        "FROM session_events "
+        "WHERE session_id = ? AND tick BETWEEN ? AND ? "
+        "ORDER BY tick, event_id",
+        [session_id, from_tick, to_tick],
+    ).fetchall()
+    return {
+        "events": [
+            {
+                "tick": int(r[0]),
+                "event_id": r[1],
+                "event_type": r[2],
+                "payload": r[3],
+            }
+            for r in rows
+        ]
+    }
