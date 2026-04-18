@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/api/client';
+import { useSessionJobStore } from '@/state/sessionJobStore';
 
 export interface CreateSessionInput {
   scenario: string;
@@ -26,6 +27,9 @@ export function useCreateSession() {
       );
       return { session_id: session.session_id, job_id: job.job_id };
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['sessions'] }),
+    onSuccess: (result) => {
+      useSessionJobStore.getState().setSessionJob(result.session_id, result.job_id);
+      qc.invalidateQueries({ queryKey: ['sessions'] });
+    },
   });
 }

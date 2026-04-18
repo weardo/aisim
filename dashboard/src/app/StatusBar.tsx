@@ -2,13 +2,14 @@ import { useParams, useNavigate } from 'react-router';
 import { useCalibrationStatus } from '@/api/queries/useCalibration';
 import { useSession } from '@/api/queries/useSession';
 import { useJob } from '@/api/queries/useJob';
+import { useSessionJobStore } from '@/state/sessionJobStore';
 
 export function StatusBar() {
-  const { sessionId, tick } = useParams<{ sessionId?: string; tick?: string }>();
+  const { sessionId } = useParams<{ sessionId?: string }>();
   const navigate = useNavigate();
   const { data: cal } = useCalibrationStatus();
   const { data: session } = useSession(sessionId);
-  const jobId = (session as unknown as { job_id?: string })?.job_id ?? null;
+  const jobId = useSessionJobStore(s => s.getJobForSession(sessionId));
   const { data: job } = useJob(jobId);
 
   return (
@@ -23,11 +24,18 @@ export function StatusBar() {
       {session ? (
         <>
           <span>
-            ● <span style={{ color: statusColor(session.status) }}>{session.status ?? session.scenario}</span>
-            {session.total_ticks !== undefined && (
-              <>{' · '}tick {tick ?? session.current_tick ?? 0}/{session.total_ticks}</>
-            )}
+            ●{' '}
+            <span style={{ color: statusColor(job?.status) }}>
+              {job?.status ?? 'loaded'}
+            </span>
+            {' · '}
+            {session.scenario}
           </span>
+          {job?.status === 'running' && (
+            <span style={{ color: 'var(--text-accent)' }}>
+              {Math.round(job.progress * 100)}%
+            </span>
+          )}
           {cal && (
             <button
               type="button"
@@ -36,11 +44,6 @@ export function StatusBar() {
             >
               cal {(cal.total_confirmed / Math.max(1, cal.total_confirmed + cal.total_missed)).toFixed(3)}
             </button>
-          )}
-          {job && job.status === 'running' && (
-            <span style={{ color: 'var(--text-accent)' }}>
-              running {Math.round(job.progress * 100)}%
-            </span>
           )}
         </>
       ) : (
@@ -59,8 +62,9 @@ const ghostBtn: React.CSSProperties = {
 function statusColor(s: string | undefined) {
   switch (s) {
     case 'running': return 'var(--text-accent)';
-    case 'complete': return 'var(--text-success)';
+    case 'done': case 'complete': return 'var(--text-success)';
     case 'failed': return 'var(--text-error)';
-    default: return 'var(--text-muted)';
+    case 'cancelled': case 'cancelling': return 'var(--text-muted)';
+    default: return 'var(--text-secondary)';
   }
 }
