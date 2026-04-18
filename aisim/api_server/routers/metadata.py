@@ -7,13 +7,16 @@ from fastapi import APIRouter, Request
 
 router = APIRouter()
 
+# Project root: aisim package's parent directory.
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+_SCENARIOS_DIR = _PROJECT_ROOT / "scenarios"
+
 
 @router.get("/scenarios")
 def list_scenarios():
-    scenarios_dir = Path("scenarios")
-    if not scenarios_dir.is_dir():
+    if not _SCENARIOS_DIR.is_dir():
         return {"scenarios": []}
-    names = sorted(p.stem for p in scenarios_dir.glob("*.yaml"))
+    names = sorted(p.stem for p in _SCENARIOS_DIR.glob("*.yaml"))
     return {"scenarios": names}
 
 
