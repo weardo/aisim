@@ -86,3 +86,55 @@ def test_checkpoint_load_returns_edges(tmp_dir, store_with_edges):
 def test_checkpoint_manager_load_missing_tick_returns_empty(tmp_dir):
     mgr = CheckpointManager(tmp_dir)
     assert mgr.load(30.0) == []
+
+
+def test_write_pairs_edges_with_components_when_world_state_given():
+    import os
+    import tempfile
+
+    from aisim.components.economy import Economy
+    from aisim.engine.checkpoint_writer import CheckpointWriter
+    from aisim.engine.ecs import WorldState
+    from aisim.engine.graph_store import GraphStore
+
+    with tempfile.TemporaryDirectory(prefix="aisim_ckpt_pair_") as ckpt_dir:
+        graph = GraphStore.create_temp(prefix="aisim_ckpt_pair_graph_")
+        try:
+            graph.add_entity(0, "A", "country")
+            state = WorldState("ckpt_pair_test")
+            eid = state.create_entity()
+            state.add_component(eid, Economy(gdp=100.0, inflation=0.01,
+                                             unemployment=0.04,
+                                             trade_balance=0.0,
+                                             debt_to_gdp=0.5))
+
+            writer = CheckpointWriter(ckpt_dir)
+            writer.write(graph, tick=42.0, world_state=state)
+
+            files = os.listdir(ckpt_dir)
+            assert any(f.startswith("checkpoint_") and f.endswith(".parquet")
+                       for f in files), f"edges parquet missing: {files}"
+            assert any(f.startswith("components_") and f.endswith(".parquet")
+                       for f in files), f"components parquet missing: {files}"
+        finally:
+            graph.close()
+
+
+def test_write_without_world_state_skips_components():
+    import os
+    import tempfile
+
+    from aisim.engine.checkpoint_writer import CheckpointWriter
+    from aisim.engine.graph_store import GraphStore
+
+    with tempfile.TemporaryDirectory(prefix="aisim_ckpt_noecs_") as ckpt_dir:
+        graph = GraphStore.create_temp(prefix="aisim_ckpt_noecs_graph_")
+        try:
+            writer = CheckpointWriter(ckpt_dir)
+            writer.write(graph, tick=0.0)  # no world_state arg
+
+            files = os.listdir(ckpt_dir)
+            assert any(f.startswith("checkpoint_") for f in files)
+            assert not any(f.startswith("components_") for f in files)
+        finally:
+            graph.close()

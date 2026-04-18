@@ -7,7 +7,10 @@ from typing import TYPE_CHECKING
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from aisim.engine import ecs_snapshot
+
 if TYPE_CHECKING:
+    from aisim.engine.ecs import WorldState
     from aisim.engine.graph_store import GraphStore
 
 
@@ -31,7 +34,29 @@ class CheckpointWriter:
         self.checkpoint_dir = checkpoint_dir
         os.makedirs(checkpoint_dir, exist_ok=True)
 
-    def write(self, graph: "GraphStore", tick: float) -> str:
+    def write(
+        self,
+        graph: "GraphStore",
+        tick: float,
+        world_state: "WorldState | None" = None,
+    ) -> str:
+        """Serialize all structural edges in `graph` to a Parquet file.
+
+        If `world_state` is provided, also writes a components Parquet
+        named ``components_<tick>.parquet`` alongside the edge file.
+
+        Returns the written edge file path.
+        """
+        path = self._write_edges(graph, tick)
+        if world_state is not None:
+            ecs_snapshot.write(
+                world_state,
+                self._components_path_for(tick),
+                tick=tick,
+            )
+        return path
+
+    def _write_edges(self, graph: "GraphStore", tick: float) -> str:
         """Serialize all structural edges in `graph` to a Parquet file.
 
         Returns the written file path.
@@ -91,6 +116,12 @@ class CheckpointWriter:
             self.checkpoint_dir, f"checkpoint_{tick_str}.parquet",
         )
 
+    def _components_path_for(self, tick: float) -> str:
+        tick_str = f"{int(tick)}" if tick == int(tick) else f"{tick:.3f}"
+        return os.path.join(
+            self.checkpoint_dir, f"components_{tick_str}.parquet",
+        )
+
 
 class CheckpointManager:
     """Lists and loads checkpoints written by CheckpointWriter."""
@@ -139,3 +170,14 @@ class CheckpointManager:
         return os.path.join(
             self.checkpoint_dir, f"checkpoint_{tick_str}.parquet",
         )
+
+    def components_path_for(self, tick: float) -> str:
+        """Return the expected path for the components Parquet at `tick`."""
+        tick_str = f"{int(tick)}" if tick == int(tick) else f"{tick:.3f}"
+        return os.path.join(
+            self.checkpoint_dir, f"components_{tick_str}.parquet",
+        )
+
+    def has_components(self, tick: float) -> bool:
+        """Return True if a components Parquet exists for `tick`."""
+        return os.path.exists(self.components_path_for(tick))

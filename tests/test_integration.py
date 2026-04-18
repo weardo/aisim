@@ -226,3 +226,41 @@ def test_events_persisted_to_kuzu():
         origins[row[0]] = row[1]
     assert "scheduled" in origins
     w.cleanup()
+
+
+def test_world_binds_to_branch_dirs_when_branch_manager_given():
+    import os
+    import tempfile
+
+    from aisim.engine.branch_manager import BranchManager
+    from aisim.world import World
+
+    with tempfile.TemporaryDirectory(prefix="aisim_world_br_") as root:
+        bm = BranchManager(root_dir=root)
+        branch = bm.create_root_branch(
+            name="main",
+            scenario_path="scenarios/baseline.yaml",
+        )
+
+        world = World.from_scenario(
+            "scenarios/baseline.yaml",
+            branch_manager=bm,
+            branch_id=branch.id,
+        )
+        try:
+            assert world._graph_dir == branch.graph_dir
+            assert world._checkpoint_dir == branch.checkpoint_dir
+        finally:
+            world.cleanup()
+
+
+def test_world_without_branch_manager_still_works():
+    """Back-compat: existing callers that don't pass branch_manager keep working."""
+    from aisim.world import World
+
+    world = World.from_scenario("scenarios/baseline.yaml")
+    try:
+        assert world._graph_dir is not None
+        assert world._checkpoint_dir is not None
+    finally:
+        world.cleanup()

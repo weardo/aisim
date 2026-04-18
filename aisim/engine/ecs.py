@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import uuid
 
 import esper
@@ -12,8 +14,8 @@ class WorldState:
     objects can coexist without sharing entities or components.
     """
 
-    def __init__(self) -> None:
-        self._world_name: str = str(uuid.uuid4())
+    def __init__(self, name: str | None = None) -> None:
+        self._world_name: str = name if name is not None else str(uuid.uuid4())
         esper.switch_world(self._world_name)
         self.coefficients: Coefficients = Coefficients()
 
@@ -47,6 +49,14 @@ class WorldState:
         """Yield (entity_id, (components...)) for entities having all given component types."""
         self._activate()
         yield from esper.get_components(*component_types)
+
+    def iter_all_components(self):
+        """Yield (eid, component) for every component on every entity in this
+        WorldState's esper context. Order within an entity is insertion order."""
+        self._activate()
+        for eid, comp_map in list(esper._entities.items()):
+            for component in list(comp_map.values()):
+                yield eid, component
 
 
 class EntityRegistry:

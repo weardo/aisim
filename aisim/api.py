@@ -87,3 +87,52 @@ def sensitivity(
         scenario_path=scenario_path, parameter=parameter,
         n_runs=n_runs, perturbation=perturbation, ticks=ticks,
     )
+
+
+# ---------------------------------------------------------------------------
+# Phase 5 branching API
+# ---------------------------------------------------------------------------
+
+from aisim.engine.branch_manager import Branch, BranchManager, BranchSummary  # noqa: E402
+from aisim.engine.branch_diff import BranchDiff  # noqa: E402
+
+
+def open_branch_manager(root_dir: str) -> BranchManager:
+    """Open a BranchManager rooted at root_dir (creates it if missing)."""
+    return BranchManager(root_dir=root_dir)
+
+
+def list_branches(bm: BranchManager) -> list[BranchSummary]:
+    """Return a summary list of all branches tracked by *bm*."""
+    return bm.list_branches()
+
+
+def create_branch(
+    bm: BranchManager,
+    parent_id: str,
+    fork_tick: float,
+    name: str,
+    scenario_overrides: dict | None = None,
+) -> Branch:
+    """Fork a new branch from *parent_id* at *fork_tick* inside *bm*."""
+    return bm.create_branch(
+        parent_id=parent_id,
+        fork_tick=fork_tick,
+        name=name,
+        scenario_overrides=scenario_overrides,
+    )
+
+
+def delete_branch(bm: BranchManager, branch_id: str) -> None:
+    """Delete the branch identified by *branch_id* from *bm*."""
+    bm.delete_branch(branch_id)
+
+
+def compare_branches(
+    bm: BranchManager,
+    branch_a_id: str,
+    branch_b_id: str,
+    tick: float | None = None,
+) -> BranchDiff:
+    """Return a diff of entity/edge state between two branches at *tick*."""
+    return bm.compare_branches(branch_a_id, branch_b_id, tick=tick)

@@ -63,12 +63,26 @@ def build_temporal_view(
     source: "GraphStore",
     tick: float,
     checkpoint_dir: str,
+    dest_dir: str | None = None,
 ) -> "GraphStore":
-    """Materialize the graph state at `tick` into a fresh temp Kuzu DB.
+    """Materialize the graph state at `tick` into a Kuzu DB.
+
+    Two modes:
+
+    * **Lightweight (default, dest_dir=None):** Creates a self-cleaning
+      GraphStore in a TemporaryDirectory. The returned store owns the
+      temp dir; cleanup happens automatically on GC / process exit, or
+      explicitly via ``.close()``.
+
+    * **Persistent (dest_dir given):** Materializes into the caller-
+      specified Kuzu directory at ``dest_dir``. The directory is created
+      if it does not exist. The lifecycle of the directory is owned by
+      the caller — ``.close()`` releases the Kuzu connection but does
+      NOT delete the directory.
 
     Algorithm:
       1. Locate the nearest checkpoint <= tick. If none, start with no edges.
-      2. Create a fresh self-cleaning GraphStore via create_temp().
+      2. Create the target GraphStore (temp or persistent, per mode).
       3. Copy all Entity nodes from the source graph (entities persist
          across ticks — not part of the mutation model).
       4. Insert edges from the checkpoint into the new store, bypassing
@@ -80,16 +94,19 @@ def build_temporal_view(
       6. Replay each mutation against the new store (create / update /
          dissolve) — again bypassing the log.
 
-    Returns the new GraphStore. It owns its own TemporaryDirectory, so
-    callers don't have to call close() — but close() is supported for
-    determinism.
+    Returns the new GraphStore.
     """
     from aisim.engine.graph_store import GraphStore  # local import to avoid cycle
 
     manager = CheckpointManager(checkpoint_dir)
     ckpt_tick = manager.nearest_before(tick)
 
-    view = GraphStore.create_temp(prefix="aisim_temporal_")
+    if dest_dir is None:
+        view = GraphStore.create_temp(prefix="aisim_temporal_")
+    else:
+        import os as _os
+        _os.makedirs(dest_dir, exist_ok=True)
+        view = GraphStore(dest_dir)
 
     # 3. Copy Entity nodes from source
     src_entities = source._conn.execute(
