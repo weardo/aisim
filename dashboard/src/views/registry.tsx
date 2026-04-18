@@ -2,6 +2,7 @@ import type { ViewKind } from '@/state/workspaceStore';
 import { TimelineView } from './timeline/TimelineView';
 import { NetworkView } from './network/NetworkView';
 import { EntityView } from './entity/EntityView';
+import { BranchesView } from './branches/BranchesView';
 
 interface ViewProps { params: Record<string, unknown>; }
 
@@ -12,7 +13,7 @@ export const viewRegistry: Record<ViewKind, React.FC<ViewProps>> = {
   timeline: TimelineView,
   network: NetworkView,
   consequences: Placeholder('Consequences'),
-  branches: Placeholder('Branches'),
+  branches: BranchesView,
   entity: EntityView,
   accuracy: Placeholder('Accuracy'),
 };
