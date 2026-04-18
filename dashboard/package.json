@@ -22,6 +22,7 @@
     "elkjs": "^0.9.3",
     "graphology": "^0.25.4",
     "graphology-layout-forceatlas2": "^0.10.1",
+    "graphology-types": "^0.24.8",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-mosaic-component": "^6.1.0",

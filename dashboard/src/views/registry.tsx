@@ -1,12 +1,20 @@
+import { lazy } from 'react';
 import type { ViewKind } from '@/state/workspaceStore';
-import { TimelineView } from './timeline/TimelineView';
-import { NetworkView } from './network/NetworkView';
-import { EntityView } from './entity/EntityView';
-import { BranchesView } from './branches/BranchesView';
-import { ConsequencesView } from './consequences/ConsequencesView';
-import { AccuracyView } from './accuracy/AccuracyView';
 
-interface ViewProps { params: Record<string, unknown>; }
+export interface ViewProps { params: Record<string, unknown>; }
+
+const TimelineView = lazy(() =>
+  import('./timeline/TimelineView').then(m => ({ default: m.TimelineView })));
+const NetworkView = lazy(() =>
+  import('./network/NetworkView').then(m => ({ default: m.NetworkView })));
+const EntityView = lazy(() =>
+  import('./entity/EntityView').then(m => ({ default: m.EntityView })));
+const BranchesView = lazy(() =>
+  import('./branches/BranchesView').then(m => ({ default: m.BranchesView })));
+const ConsequencesView = lazy(() =>
+  import('./consequences/ConsequencesView').then(m => ({ default: m.ConsequencesView })));
+const AccuracyView = lazy(() =>
+  import('./accuracy/AccuracyView').then(m => ({ default: m.AccuracyView })));
 
 export const viewRegistry: Record<ViewKind, React.FC<ViewProps>> = {
   timeline: TimelineView,

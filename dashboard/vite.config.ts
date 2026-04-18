@@ -35,6 +35,7 @@ export default defineConfig({
       '/api': { target: 'http://localhost:8000', changeOrigin: true },
     },
   },
+  // @ts-expect-error vitest augments vite UserConfig with `test` at runtime
   test: {
     globals: true,
     environment: 'jsdom',
