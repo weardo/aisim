@@ -242,12 +242,15 @@ class World:
             confidence_floor=0.0,
         )
 
+        from aisim.evolution.structural_mutator import StructuralMutator
+        structural_mutator = StructuralMutator()
         self.processor = TickProcessor(
             world=self.state,
             graph=self.graph,
             bus=self.bus,
             domains=self.domains,
             consequence_engine=self.consequence_engine,
+            structural_mutator=structural_mutator,
         )
 
         from aisim.engine.rules import RuleEngine
