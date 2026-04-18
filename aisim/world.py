@@ -185,6 +185,7 @@ class World:
         self._apply_overrides()
         self._schedule_events()
         self._register_recurring_events()
+        self._load_gdelt_archive()   # NEW: Phase 6
 
         # Phase 5: if this is a forked scenario, hydrate ECS from the nearest
         # component checkpoint and shift simulation time to fork_tick.
@@ -514,6 +515,50 @@ class World:
                 interval_ticks=interval,
                 start_tick=start,
             )
+
+    def _load_gdelt_archive(self) -> None:
+        """Phase 6: if scenario.event_archive is set, enqueue archive events."""
+        if self.scenario.event_archive is None:
+            return
+        from datetime import date
+        from aisim.evolution.gdelt_archive import GDELTArchive
+        from aisim.engine.event_bus import SimEvent
+
+        archive = GDELTArchive(self.scenario.event_archive)
+        start = date.fromisoformat(self.scenario.start_date)
+
+        if self.scenario.date_range is not None:
+            date_start = date.fromisoformat(self.scenario.date_range[0])
+            date_end = date.fromisoformat(self.scenario.date_range[1])
+        else:
+            dates = archive.list_dates()
+            if not dates:
+                return
+            date_start = dates[0]
+            date_end = dates[-1]
+
+        for archived in archive.read(date_start, date_end):
+            if archived.source_eid is None:
+                continue
+            tick = (archived.date - start).days
+            if tick < 0:
+                continue
+            event = SimEvent(
+                time=float(tick), priority=3,
+                event_type=archived.aisim_event_type,
+                source=archived.source_eid,
+                target=archived.target_eid,
+                payload={
+                    "goldstein_scale": archived.goldstein,
+                    "num_mentions": archived.num_mentions,
+                    "cameo_code": archived.cameo_code,
+                    "gdelt_source": True,
+                    "gdelt_event_id": archived.event_id,
+                },
+                caused_by=[],
+                origin="gdelt",
+            )
+            self.stream.enqueue(event)
 
     def _record_analysis(self, changes, current_time: float) -> None:
         self.provenance.record_many(changes)

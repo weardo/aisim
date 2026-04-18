@@ -20,6 +20,9 @@ class Scenario:
     # Branch fields (optional, written by BranchManager when forking)
     fork_from: float | None = None   # tick at which this branch was forked
     base_branch: str | None = None   # branch ID this was forked from
+    # Archive fields (optional, Phase 6)
+    event_archive: str | None = None   # NEW: Phase 6
+    date_range: list[str] | None = None   # NEW: Phase 6 (YYYY-MM-DD strings)
 
     @classmethod
     def load(cls, path: str) -> Scenario:
@@ -36,4 +39,6 @@ class Scenario:
             event_database=data.get("event_database", None),
             fork_from=data.get("fork_from", None),
             base_branch=data.get("base_branch", None),
+            event_archive=data.get("event_archive", None),
+            date_range=data.get("date_range", None),
         )
