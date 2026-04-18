@@ -1,6 +1,7 @@
 import { MosaicWindow } from 'react-mosaic-component';
 import { useWorkspaceStore } from '@/state/workspaceStore';
 import { viewRegistry } from '@/views/registry';
+import { ErrorBoundary, PanelLevelFallback } from '@/components/ErrorBoundary';
 
 interface Props { path: unknown[]; id: string; }
 
@@ -16,7 +17,9 @@ export function PanelHost({ path, id }: Props) {
   const View = viewRegistry[panel.kind];
   return (
     <MosaicWindow<string> path={path} title={panel.kind}>
-      <View params={panel.params} />
+      <ErrorBoundary fallback={PanelLevelFallback}>
+        <View params={panel.params} />
+      </ErrorBoundary>
     </MosaicWindow>
   );
 }
