@@ -933,3 +933,105 @@ def test_explain_edge_joins_mutations_with_events(store_with_entities):
 def test_edge_history_empty_when_no_mutations(store_with_entities):
     """edge_history returns [] for an edge that was never mutated."""
     assert store_with_entities.edge_history(1, 2, "TRADES_WITH") == []
+
+
+# ------------------------------------------------------------------
+# Phase 6 Task 6: Prediction node + CONFIRMED_BY edge schema
+# ------------------------------------------------------------------
+
+
+def test_prediction_node_schema_and_bulk_create():
+    from aisim.engine.graph_store import GraphStore
+
+    g = GraphStore.create_temp(prefix="aisim_pred_")
+    try:
+        g.add_entity(0, "A", "country")
+        g.add_entity(1, "B", "country")
+        event_id = g.create_event(
+            event_type="sanction_imposed", tick=10.0,
+            severity="moderate", source_eid=0, target_eid=1,
+            origin="scenario", payload="{}",
+        )
+        rows = [{
+            "source_event_id": event_id,
+            "target_eid": 1,
+            "component": "Economy", "field": "gdp",
+            "impact": -1e9, "horizon_days": 30, "confidence": 0.7,
+            "path_signature": "SANCTIONS",
+            "created_tick": 10.0, "pending_until_tick": 40.0,
+        }]
+        g.bulk_create_predictions(rows)
+        result = g._conn.execute("MATCH (p:Prediction) RETURN COUNT(p)")
+        assert int(result.get_next()[0]) == 1
+    finally:
+        g.close()
+
+
+def test_confirmed_by_edge_creation():
+    from aisim.engine.graph_store import GraphStore
+
+    g = GraphStore.create_temp(prefix="aisim_confirm_")
+    try:
+        g.add_entity(0, "A", "country")
+        pred_event_id = g.create_event(
+            event_type="sanction_imposed", tick=10.0, severity="m",
+            source_eid=0, target_eid=0, origin="scenario", payload="{}",
+        )
+        obs_event_id = g.create_event(
+            event_type="sanction_imposed", tick=15.0, severity="m",
+            source_eid=0, target_eid=0, origin="gdelt", payload="{}",
+        )
+        g.bulk_create_predictions([{
+            "source_event_id": pred_event_id,
+            "target_eid": 0, "component": "Economy", "field": "gdp",
+            "impact": -1e9, "horizon_days": 30, "confidence": 0.7,
+            "path_signature": "SANCTIONS", "created_tick": 10.0,
+            "pending_until_tick": 40.0,
+        }])
+        pred_id = int(g._conn.execute(
+            "MATCH (p:Prediction) RETURN p.prediction_id"
+        ).get_next()[0])
+
+        g.bulk_create_confirmed_by([{
+            "prediction_id": pred_id,
+            "observation_event_id": obs_event_id,
+            "matched_tick": 15.0,
+            "match_strength": 0.85,
+            "match_horizon_used": 30,
+        }])
+        count = int(g._conn.execute(
+            "MATCH (:Prediction)-[r:CONFIRMED_BY]->(:Event) RETURN COUNT(r)"
+        ).get_next()[0])
+        assert count == 1
+    finally:
+        g.close()
+
+
+def test_pending_predictions_query():
+    from aisim.engine.graph_store import GraphStore
+
+    g = GraphStore.create_temp(prefix="aisim_pending_")
+    try:
+        g.add_entity(0, "A", "country")
+        event_id = g.create_event(
+            event_type="sanction_imposed", tick=10.0, severity="m",
+            source_eid=0, target_eid=0, origin="scenario", payload="{}",
+        )
+        g.bulk_create_predictions([
+            {"source_event_id": event_id, "target_eid": 0,
+             "component": "Economy", "field": "gdp", "impact": -1e9,
+             "horizon_days": 30, "confidence": 0.7,
+             "path_signature": "SANCTIONS", "created_tick": 10.0,
+             "pending_until_tick": 40.0},
+            {"source_event_id": event_id, "target_eid": 0,
+             "component": "Military", "field": "strength", "impact": -0.1,
+             "horizon_days": 90, "confidence": 0.4,
+             "path_signature": "SANCTIONS", "created_tick": 10.0,
+             "pending_until_tick": 100.0},
+        ])
+        # At tick 50: only the 90-day one is still pending
+        pending = list(g.pending_predictions(current_tick=50.0))
+        assert len(pending) == 1
+        assert pending[0]["component"] == "Military"
+    finally:
+        g.close()

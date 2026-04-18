@@ -35,3 +35,32 @@ def test_cli_run_with_parquet():
     )
     assert result.returncode == 0
     assert any(f.endswith(".parquet") for f in os.listdir(tmpdir))
+
+
+def test_cli_ingest_archive_flag_accepted(monkeypatch, tmp_path):
+    """aisim ingest --archive <path> should not error (smoke)."""
+    ad = str(tmp_path / "archive")
+    result = subprocess.run(
+        ["python", "-m", "aisim", "ingest", "--days", "1",
+         "--archive", ad],
+        capture_output=True, text=True, timeout=60,
+    )
+    # Accept return code 0 OR 1 (gdelt fetch may fail without network)
+    # Just verify the flag is recognized (no "unrecognized arguments")
+    assert "unrecognized" not in result.stderr.lower()
+
+
+def test_cli_match_predictions_subcommand_exists():
+    result = subprocess.run(
+        ["python", "-m", "aisim", "match-predictions", "--help"],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0
+
+
+def test_cli_recalibrate_subcommand_exists():
+    result = subprocess.run(
+        ["python", "-m", "aisim", "recalibrate", "--help"],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0

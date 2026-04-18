@@ -99,3 +99,20 @@ def test_calibrate_full_pipeline():
     assert os.path.exists(os.path.join(tmpdir, "coefficients.yaml"))
     assert os.path.exists(os.path.join(tmpdir, "results.json"))
     assert os.path.exists(os.path.join(tmpdir, "sensitivity.json"))
+
+
+def test_run_optimization_entry_point_minimizes_simple_quadratic():
+    from aisim.calibration.optimizer import run_optimization
+
+    def loss(coefs):
+        return (coefs["x"] - 3) ** 2 + (coefs["y"] - 5) ** 2
+
+    bounds = [
+        {"name": "x", "low": 0.0, "high": 10.0, "current": 0.0},
+        {"name": "y", "low": 0.0, "high": 10.0, "current": 0.0},
+    ]
+    result = run_optimization(loss, bounds, n_calls=10)
+    assert result["best_loss"] < result["initial_loss"]
+    # Should be close to (3, 5)
+    assert abs(result["best_coefficients"]["x"] - 3) < 2.5
+    assert abs(result["best_coefficients"]["y"] - 5) < 2.5

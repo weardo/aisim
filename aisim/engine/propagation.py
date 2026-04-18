@@ -57,6 +57,7 @@ class TickProcessor:
         bus: EventBus,
         domains: list[Domain],
         consequence_engine=None,  # ConsequenceEngine | None
+        structural_mutator=None,  # StructuralMutator | None
     ) -> None:
         self.world = world
         self.graph = graph
@@ -67,6 +68,7 @@ class TickProcessor:
         self.rule_engine = None  # set by World after creation
         self._last_rules_tick: float = -1.0  # prevents duplicate rule runs per time step
         self.consequence_engine = consequence_engine
+        self._structural_mutator = structural_mutator
 
     def process_tick(self, event: SimEvent, current_time: float) -> list[StateChange]:
         all_changes: list[StateChange] = []
@@ -202,6 +204,21 @@ class TickProcessor:
                 for c in rule_event_changes:
                     c.tick = current_time
                 all_changes.extend(rule_event_changes)
+
+            if event.origin == "gdelt" and self._structural_mutator is not None:
+                try:
+                    struct_changes = self._structural_mutator.apply(
+                        event=event,
+                        graph=graph_view,
+                        world_state=self.world,
+                        tick=event.time,
+                        event_id=event.event_id or 0,
+                    )
+                    for c in struct_changes:
+                        c.tick = current_time
+                    all_changes.extend(struct_changes)
+                except Exception:
+                    pass  # don't block the tick on a mutator failure
 
         # Phase 3: cascade discovery for non-scheduled events.
         # Requires event.event_id to be set (World persists the Event node

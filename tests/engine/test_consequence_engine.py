@@ -134,6 +134,61 @@ def test_consequence_engine_cycle_collision_stronger_wins(setup):
     assert len(china_gdp) == 1
 
 
+def test_affects_writes_paired_prediction_nodes():
+    """Every AFFECTS edge from the cascade should have a matching
+    Prediction node with matching (target_eid, component, field)."""
+    from aisim.engine.consequence_engine import ConsequenceEngine
+    from aisim.engine.graph_store import GraphStore
+    from aisim.engine.event_bus import SimEvent
+
+    g = GraphStore.create_temp(prefix="aisim_ce_pred_")
+    try:
+        g.add_entity(0, "A", "country")
+        g.add_entity(1, "B", "country")
+        g.add_edge("TRADES_WITH", 0, 1, {
+            "volume": 100.0, "tariff_rate": 0.0, "dependency_score": 0.5,
+            "weight": 0.5, "transfer_fn": "linear", "sectors": "",
+            "created_tick": 0.0, "updated_tick": 0.0,
+        }, tick=0.0)
+        event_id = g.create_event(
+            event_type="sanction_imposed", tick=10.0, severity="heavy",
+            source_eid=0, target_eid=1, origin="scenario", payload="{}",
+        )
+        event = SimEvent(
+            time=10.0, priority=1, event_type="sanction_imposed",
+            source=0, target=1, payload={"severity": "heavy"},
+            caused_by=[], origin="scenario",
+        )
+        event.event_id = event_id
+
+        from aisim.domains.geopolitics import GeopoliticsDomain
+        engine = ConsequenceEngine(
+            domains=[GeopoliticsDomain()],
+            entity_name_lookup=lambda eid: ["A", "B"][eid],
+            min_weight=1e-10, max_depth=2, confidence_floor=0.0,
+        )
+        engine.cascade(event, graph=g)
+
+        n_affects = int(g._conn.execute(
+            "MATCH ()-[r:AFFECTS]->() RETURN COUNT(r)"
+        ).get_next()[0])
+        n_predictions = int(g._conn.execute(
+            "MATCH (p:Prediction) RETURN COUNT(p)"
+        ).get_next()[0])
+        assert n_predictions == n_affects, (
+            f"predictions ({n_predictions}) != AFFECTS ({n_affects})"
+        )
+        # Verify pending_until_tick was computed
+        result = g._conn.execute(
+            "MATCH (p:Prediction) RETURN p.pending_until_tick LIMIT 1"
+        )
+        assert result.has_next()
+        t = float(result.get_next()[0])
+        assert t > 10.0   # past the creation tick
+    finally:
+        g.close()
+
+
 def test_consequence_engine_ignores_allied_with_when_no_domain_handles_it(setup):
     """ALLIED_WITH edges are not traversed for MVP (no domain handles
     them yet), so cascade stays fast on alliance-heavy graphs."""
@@ -173,3 +228,92 @@ def test_consequence_engine_ignores_allied_with_when_no_domain_handles_it(setup)
     # produces an Economy.gdp effect, there's exactly one Consequence.
     assert len(china_consequences) == 1
     assert china_consequences[0].hop_depth == 1
+
+
+def test_confidence_weighted_by_path_signature_accuracy():
+    """Predictions on a path signature with 90% historical accuracy should
+    have higher weighted confidence than predictions on one with 20% accuracy."""
+    import duckdb
+    from aisim.engine.consequence_engine import ConsequenceEngine
+
+    duck = duckdb.connect(":memory:")
+    duck.execute("""
+        CREATE TABLE path_signature_counts (
+            path_signature VARCHAR PRIMARY KEY,
+            confirmed INT DEFAULT 0, missed INT DEFAULT 0
+        )
+    """)
+    duck.execute(
+        "INSERT INTO path_signature_counts VALUES "
+        "('SANCTIONS_HIGH', 90, 10), ('SANCTIONS_LOW', 20, 80)"
+    )
+    duck.execute("""
+        CREATE TABLE edge_type_counts (
+            edge_type VARCHAR PRIMARY KEY,
+            confirmed INT DEFAULT 0, missed INT DEFAULT 0
+        )
+    """)
+
+    engine = ConsequenceEngine(
+        domains=[],
+        entity_name_lookup=lambda eid: "X",
+        min_weight=1e-10, max_depth=1, confidence_floor=0.0,
+        accuracy_db=duck,
+    )
+    high = engine._weight_confidence(base=0.5, path_signature="SANCTIONS_HIGH")
+    low = engine._weight_confidence(base=0.5, path_signature="SANCTIONS_LOW")
+    assert high > low
+    # high is ~0.5 * 0.9 = 0.45; low is ~0.5 * 0.2 = 0.1
+    assert abs(high - 0.45) < 0.05
+    assert abs(low - 0.1) < 0.05
+
+
+def test_confidence_weighting_no_db_is_noop():
+    from aisim.engine.consequence_engine import ConsequenceEngine
+    engine = ConsequenceEngine(
+        domains=[],
+        entity_name_lookup=lambda eid: "X",
+        min_weight=1e-10, max_depth=1, confidence_floor=0.0,
+    )
+    # No accuracy_db kwarg — should return base unchanged
+    w = engine._weight_confidence(base=0.5, path_signature="ANY")
+    assert w == 0.5
+
+
+def test_confidence_weighting_sparse_signature_falls_through():
+    """A signature with <10 samples should fall back to the edge-type level."""
+    import duckdb
+    from aisim.engine.consequence_engine import ConsequenceEngine
+    duck = duckdb.connect(":memory:")
+    duck.execute("""
+        CREATE TABLE path_signature_counts (
+            path_signature VARCHAR PRIMARY KEY,
+            confirmed INT DEFAULT 0, missed INT DEFAULT 0
+        )
+    """)
+    # Sparse signature with 2 samples
+    duck.execute(
+        "INSERT INTO path_signature_counts VALUES "
+        "('TRADES_WITH|SANCTIONS', 1, 1)"
+    )
+    duck.execute("""
+        CREATE TABLE edge_type_counts (
+            edge_type VARCHAR PRIMARY KEY,
+            confirmed INT DEFAULT 0, missed INT DEFAULT 0
+        )
+    """)
+    duck.execute(
+        "INSERT INTO edge_type_counts VALUES ('TRADES_WITH', 80, 20)"
+    )
+    engine = ConsequenceEngine(
+        domains=[],
+        entity_name_lookup=lambda eid: "X",
+        min_weight=1e-10, max_depth=1, confidence_floor=0.0,
+        accuracy_db=duck,
+    )
+    # Signature has <10 samples → fall back to edge_type (80% accuracy)
+    w = engine._weight_confidence(
+        base=0.5, path_signature="TRADES_WITH|SANCTIONS",
+    )
+    # Should be 0.5 * 0.8 = 0.4 (edge-type fallback)
+    assert abs(w - 0.4) < 0.05

@@ -143,6 +143,32 @@ class GraphStore:
             "tick DOUBLE, action STRING, "
             "PRIMARY KEY (mutation_id))"
         )
+        # Phase 6: Prediction nodes + CONFIRMED_BY edges
+        self._conn.execute("""
+            CREATE NODE TABLE IF NOT EXISTS Prediction (
+                prediction_id SERIAL,
+                source_event_id INT64,
+                target_eid INT64,
+                component STRING,
+                field STRING,
+                impact DOUBLE,
+                horizon_days INT32,
+                confidence DOUBLE,
+                path_signature STRING,
+                created_tick DOUBLE,
+                pending_until_tick DOUBLE,
+                resolution STRING DEFAULT 'pending',
+                PRIMARY KEY (prediction_id)
+            )
+        """)
+        self._conn.execute("""
+            CREATE REL TABLE IF NOT EXISTS CONFIRMED_BY (
+                FROM Prediction TO Event,
+                matched_tick DOUBLE,
+                match_strength DOUBLE,
+                match_horizon_used INT32
+            )
+        """)
 
     def list_tables(self) -> list[str]:
         result = self._conn.execute("CALL show_tables() RETURN name")
@@ -1246,3 +1272,113 @@ class GraphStore:
                 raise AssertionError(
                     f"Entity '{name}' (eid={eid}) missing from Kuzu"
                 )
+
+    # ------------------------------------------------------------------
+    # Phase 6 Task 6: Prediction node + CONFIRMED_BY edge helpers
+    # ------------------------------------------------------------------
+
+    def bulk_create_predictions(self, rows: list[dict]) -> None:
+        """Batch-insert Prediction nodes via UNWIND.
+
+        Each row must have keys: source_event_id, target_eid, component,
+        field, impact, horizon_days, confidence, path_signature,
+        created_tick, pending_until_tick.
+        prediction_id is auto-assigned by SERIAL PK.
+        """
+        if not rows:
+            return
+        self._conn.execute(
+            "UNWIND $batch AS row "
+            "CREATE (:Prediction {"
+            "  source_event_id: row.source_event_id, "
+            "  target_eid: row.target_eid, "
+            "  component: row.component, "
+            "  field: row.field, "
+            "  impact: row.impact, "
+            "  horizon_days: CAST(row.horizon_days, 'INT32'), "
+            "  confidence: row.confidence, "
+            "  path_signature: row.path_signature, "
+            "  created_tick: row.created_tick, "
+            "  pending_until_tick: row.pending_until_tick, "
+            "  resolution: 'pending'"
+            "})",
+            {"batch": rows},
+        )
+
+    def bulk_create_confirmed_by(self, rows: list[dict]) -> None:
+        """Batch-insert CONFIRMED_BY edges from Prediction to Event.
+
+        Each row must have keys: prediction_id, observation_event_id,
+        matched_tick, match_strength, match_horizon_used.
+        Also updates the matched predictions' resolution to 'confirmed'.
+        """
+        if not rows:
+            return
+        self._conn.execute(
+            "UNWIND $batch AS row "
+            "MATCH (p:Prediction), (e:Event) "
+            "WHERE p.prediction_id = row.prediction_id "
+            "AND e.event_id = row.observation_event_id "
+            "CREATE (p)-[:CONFIRMED_BY {"
+            "  matched_tick: row.matched_tick, "
+            "  match_strength: row.match_strength, "
+            "  match_horizon_used: CAST(row.match_horizon_used, 'INT32')"
+            "}]->(e)",
+            {"batch": rows},
+        )
+        # Update prediction resolution to confirmed
+        self._conn.execute(
+            "UNWIND $ids AS pid "
+            "MATCH (p:Prediction) WHERE p.prediction_id = pid "
+            "SET p.resolution = 'confirmed'",
+            {"ids": [r["prediction_id"] for r in rows]},
+        )
+
+    def pending_predictions(self, current_tick: float) -> list[dict]:
+        """Return all Prediction nodes with resolution='pending' and
+        pending_until_tick > current_tick.
+
+        Returns a list of dicts with all prediction fields.
+        """
+        result = self._conn.execute(
+            "MATCH (p:Prediction) "
+            "WHERE p.resolution = 'pending' AND p.pending_until_tick > $t "
+            "RETURN p.prediction_id, p.source_event_id, p.target_eid, "
+            "p.component, p.field, p.impact, p.horizon_days, p.confidence, "
+            "p.path_signature, p.created_tick, p.pending_until_tick",
+            {"t": float(current_tick)},
+        )
+        out: list[dict] = []
+        while result.has_next():
+            row = result.get_next()
+            out.append({
+                "prediction_id": int(row[0]),
+                "source_event_id": int(row[1]),
+                "target_eid": int(row[2]),
+                "component": row[3],
+                "field": row[4],
+                "impact": float(row[5]),
+                "horizon_days": int(row[6]),
+                "confidence": float(row[7]),
+                "path_signature": row[8],
+                "created_tick": float(row[9]),
+                "pending_until_tick": float(row[10]),
+            })
+        return out
+
+    def mark_predictions_missed(self, current_tick: float) -> int:
+        """Set resolution='missed' on all Prediction nodes that are still
+        'pending' but whose pending_until_tick has passed.
+
+        Returns total count of 'missed' predictions after the update.
+        """
+        self._conn.execute(
+            "MATCH (p:Prediction) "
+            "WHERE p.resolution = 'pending' AND p.pending_until_tick <= $t "
+            "SET p.resolution = 'missed'",
+            {"t": float(current_tick)},
+        )
+        result = self._conn.execute(
+            "MATCH (p:Prediction) WHERE p.resolution = 'missed' RETURN COUNT(p)"
+        )
+        return int(result.get_next()[0])

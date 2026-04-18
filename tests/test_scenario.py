@@ -96,3 +96,47 @@ base_data: "data/world_2026"
     scn = Scenario.load(path)
     assert scn.fork_from is None
     assert scn.base_branch is None
+
+
+def test_scenario_parses_event_archive_and_date_range():
+    import tempfile
+    from aisim.scenario import Scenario
+
+    yaml_body = """
+name: "phase6 replay"
+start_date: "2026-01-01"
+duration_ticks: 90
+base_data: "data/world_2026"
+event_archive: "data/gdelt/archive"
+date_range: ["2026-01-01", "2026-03-31"]
+"""
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".yaml", delete=False,
+    ) as f:
+        f.write(yaml_body)
+        path = f.name
+
+    scn = Scenario.load(path)
+    assert scn.event_archive == "data/gdelt/archive"
+    assert scn.date_range == ["2026-01-01", "2026-03-31"]
+
+
+def test_scenario_event_archive_defaults_to_none():
+    import tempfile
+    from aisim.scenario import Scenario
+
+    yaml_body = """
+name: "plain"
+start_date: "2026-01-01"
+duration_ticks: 100
+base_data: "data/world_2026"
+"""
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".yaml", delete=False,
+    ) as f:
+        f.write(yaml_body)
+        path = f.name
+
+    scn = Scenario.load(path)
+    assert scn.event_archive is None
+    assert scn.date_range is None
