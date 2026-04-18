@@ -26,10 +26,22 @@ export function TimelineView(_: ViewProps) {
     navigate(`/s/${sessionId}/b/${b}/t/${v}`, { replace: true });
   };
 
+  const onEvents = {
+    click: (p: { seriesName?: string; data?: [number, number]; name?: string }) => {
+      if (p.seriesName !== 'events') return;
+      const clickedTick = p.data?.[0];
+      if (clickedTick === undefined) return;
+      const match = (events ?? []).find(e => e.tick === clickedTick);
+      if (!match) return;
+      const b = branchId ?? 'main';
+      navigate(`/s/${sessionId}/b/${b}/t/${clickedTick}?event=${match.event_id}`, { replace: true });
+    },
+  };
+
   return (
     <div style={{ padding: 8, height: '100%', display: 'flex', flexDirection: 'column' }}>
       <div style={{ flex: 1 }}>
-        <ReactECharts option={option} style={{ height: '100%', width: '100%' }} />
+        <ReactECharts option={option} onEvents={onEvents} style={{ height: '100%', width: '100%' }} />
       </div>
       <TimelineScrubber
         value={displayTick} min={0} max={totalTicks}
