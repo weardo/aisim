@@ -63,8 +63,9 @@ CAMEO_TO_AISIM = {
     "186": "military_buildup",     # Assassinate
 }
 
-# GDELT country code → AISim nation name (subset of most common)
+# GDELT country code → AISim nation name (all verified against data/world_2026/nations.csv)
 COUNTRY_MAP = {
+    # G20 + major geopolitical actors
     "USA": "usa", "CHN": "china", "RUS": "russia", "GBR": "uk",
     "FRA": "france", "DEU": "germany", "JPN": "japan", "IND": "india",
     "BRA": "brazil", "CAN": "canada", "AUS": "australia", "KOR": "south_korea",
@@ -72,12 +73,44 @@ COUNTRY_MAP = {
     "IRN": "iran_islamic_rep", "ISR": "israel", "UKR": "ukraine", "EGY": "egypt",
     "NGA": "nigeria", "ZAF": "south_africa", "PAK": "pakistan", "ARG": "argentina",
     "ITA": "italy", "ESP": "spain", "NLD": "netherlands", "POL": "poland",
+    # Europe
     "SWE": "sweden", "NOR": "norway", "CHE": "switzerland", "BEL": "belgium",
-    "ARE": "uae", "IRQ": "iraq", "AFG": "afghanistan", "SYR": "syrian_arab_republic",
-    "YEM": "yemen_rep", "SDN": "sudan", "MMR": "myanmar", "ETH": "ethiopia",
-    "VEN": "venezuela_rb", "COL": "colombia", "PER": "peru", "CHL": "chile",
-    "PHL": "philippines", "THA": "thailand", "VNM": "viet_nam", "MYS": "malaysia",
-    "BGD": "bangladesh", "LKA": "sri_lanka", "KAZ": "kazakhstan",
+    "AUT": "austria", "DNK": "denmark", "FIN": "finland", "IRL": "ireland",
+    "PRT": "portugal", "GRC": "greece", "CZE": "czechia", "ROU": "romania",
+    "HUN": "hungary", "SVK": "slovak_republic", "BGR": "bulgaria",
+    "HRV": "croatia", "SVN": "slovenia", "LTU": "lithuania", "LVA": "latvia",
+    "EST": "estonia", "LUX": "luxembourg", "ISL": "iceland", "MLT": "malta",
+    "CYP": "cyprus", "ALB": "albania", "MKD": "north_macedonia",
+    "BIH": "bosnia_and_herzegovina", "SRB": "serbia", "MNE": "montenegro",
+    "BLR": "belarus", "MDA": "moldova",
+    # Middle East / North Africa
+    "ARE": "uae", "IRQ": "iraq", "SYR": "syrian_arab_republic", "LBN": "lebanon",
+    "JOR": "jordan", "YEM": "yemen_rep", "OMN": "oman", "KWT": "kuwait",
+    "QAT": "qatar", "BHR": "bahrain", "LBY": "libya", "TUN": "tunisia",
+    "DZA": "algeria", "MAR": "morocco", "SDN": "sudan", "SSD": "south_sudan",
+    # Sub-Saharan Africa
+    "ETH": "ethiopia", "KEN": "kenya", "TZA": "tanzania", "UGA": "uganda",
+    "GHA": "ghana", "CIV": "cote_divoire", "SEN": "senegal", "CMR": "cameroon",
+    "AGO": "angola", "ZMB": "zambia", "ZWE": "zimbabwe", "NAM": "namibia",
+    "BWA": "botswana", "MOZ": "mozambique", "MDG": "madagascar", "MLI": "mali",
+    "BFA": "burkina_faso", "NER": "niger", "TCD": "chad", "COG": "congo_rep",
+    "COD": "congo_dem_rep", "RWA": "rwanda", "SOM": "somalia_fed_rep",
+    # Asia
+    "AFG": "afghanistan", "BGD": "bangladesh", "LKA": "sri_lanka", "NPL": "nepal",
+    "MMR": "myanmar", "THA": "thailand", "VNM": "viet_nam", "MYS": "malaysia",
+    "SGP": "singapore", "PHL": "philippines", "KHM": "cambodia", "LAO": "lao_pdr",
+    "MNG": "mongolia", "KAZ": "kazakhstan", "UZB": "uzbekistan",
+    "KGZ": "kyrgyz_republic", "TJK": "tajikistan", "TKM": "turkmenistan",
+    "AZE": "azerbaijan", "ARM": "armenia", "GEO": "georgia",
+    "PRK": "korea_dem_peoples_rep",
+    # Americas
+    "CUB": "cuba", "DOM": "dominican_republic", "GTM": "guatemala",
+    "HND": "honduras", "NIC": "nicaragua", "CRI": "costa_rica", "PAN": "panama",
+    "COL": "colombia", "VEN": "venezuela_rb", "PER": "peru", "CHL": "chile",
+    "URY": "uruguay", "ECU": "ecuador", "BOL": "bolivia", "PRY": "paraguay",
+    "JAM": "jamaica", "HTI": "haiti", "TTO": "trinidad_and_tobago",
+    # Oceania
+    "NZL": "new_zealand", "FJI": "fiji", "PNG": "papua_new_guinea",
 }
 
 
@@ -213,3 +246,28 @@ def ingest_latest(days_back: int = 1, output_dir: str = "data/events/live") -> i
     output_path = f"{output_dir}/{date_str}_gdelt.yaml"
     save_gdelt_events(events, output_path)
     return len(events)
+
+
+def report_unmapped(events: list[dict]) -> dict:
+    """Return a report on country codes present in events but absent from
+    COUNTRY_MAP. Used by `aisim ingest --report-unmapped`."""
+    from collections import Counter
+
+    unmapped_codes: Counter[str] = Counter()
+    unmapped_events = 0
+    for event in events:
+        src = event.get("source_country")
+        tgt = event.get("target_country")
+        src_unmapped = bool(src) and src not in COUNTRY_MAP
+        tgt_unmapped = bool(tgt) and tgt not in COUNTRY_MAP
+        if src_unmapped:
+            unmapped_codes[src] += 1
+        if tgt_unmapped:
+            unmapped_codes[tgt] += 1
+        if src_unmapped:
+            unmapped_events += 1
+    return {
+        "total_events": len(events),
+        "unmapped_events": unmapped_events,
+        "top_unmapped_codes": unmapped_codes.most_common(20),
+    }
