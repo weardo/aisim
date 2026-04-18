@@ -257,6 +257,53 @@ def optimize(
     return optimized, result
 
 
+def run_optimization(
+    loss_fn,
+    bounds: list,
+    n_calls: int = 25,
+    random_state: int | None = 42,
+) -> dict:
+    """Generic Bayesian optimization entry point. Callers supply their own
+    loss function (signature: dict[str, float] -> float) and bounds.
+
+    bounds: list of dicts with keys {name, low, high, current (optional)}.
+
+    Returns dict with keys: best_loss, best_coefficients, initial_loss,
+    iterations, changes.
+    """
+    from skopt import gp_minimize
+    from skopt.space import Real
+
+    names = [b["name"] for b in bounds]
+    dims = [Real(b["low"], b["high"], name=b["name"]) for b in bounds]
+
+    initial_point = [b.get("current", (b["low"] + b["high"]) / 2) for b in bounds]
+    initial_coefs = dict(zip(names, initial_point))
+    initial_loss = loss_fn(initial_coefs)
+
+    def skopt_wrapper(params):
+        return loss_fn(dict(zip(names, params)))
+
+    result = gp_minimize(
+        skopt_wrapper, dims,
+        n_calls=n_calls, n_initial_points=min(5, n_calls),
+        random_state=random_state,
+    )
+    best_coefs = dict(zip(names, result.x))
+    changes = {
+        name: (initial_coefs[name], best_coefs[name])
+        for name in names
+        if initial_coefs[name] != best_coefs[name]
+    }
+    return {
+        "initial_loss": initial_loss,
+        "best_loss": result.fun,
+        "best_coefficients": best_coefs,
+        "iterations": n_calls,
+        "changes": changes,
+    }
+
+
 def calibrate(
     scenario_path: str,
     targets: dict[str, dict[str, float]],
