@@ -1,0 +1,9 @@
+# Per-CAMEO-category base delta applied to structural edges.
+# Slow-learning loop (Phase 6 Task 11) can recalibrate these.
+cooperation:        0.05
+aid:                0.04
+sanction:           0.10
+protest:            0.03
+assault:            0.12
+material_conflict:  0.15
+reduce_relations:   0.08
