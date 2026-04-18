@@ -22,7 +22,7 @@ export function TitleBar() {
       </Link>
       {session && (
         <span style={{ color: 'var(--text-secondary)' }}>
-          › {session.scenario} <code style={{ color: 'var(--text-muted)' }}>#{session.id.slice(-4)}</code>
+          › {session.scenario} <code style={{ color: 'var(--text-muted)' }}>#{session.session_id.slice(-4)}</code>
         </span>
       )}
       {currentBranch && (

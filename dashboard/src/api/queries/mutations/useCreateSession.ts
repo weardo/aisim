@@ -15,8 +15,17 @@ export interface CreateSessionOutput {
 export function useCreateSession() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: CreateSessionInput) =>
-      api.post<CreateSessionOutput>('/sessions', input),
+    mutationFn: async (input: CreateSessionInput): Promise<CreateSessionOutput> => {
+      // Step 1: create session
+      const scenarioPath = `scenarios/${input.scenario}.yaml`;
+      const session = await api.post<{ session_id: string }>('/session', { scenario_path: scenarioPath });
+      // Step 2: start simulate job
+      const job = await api.post<{ job_id: string }>(
+        `/session/${session.session_id}/simulate`,
+        { duration_ticks: input.ticks },
+      );
+      return { session_id: session.session_id, job_id: job.job_id };
+    },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['sessions'] }),
   });
 }

@@ -27,7 +27,7 @@ describe('useJob', () => {
   it('polls while running', async () => {
     let hits = 0;
     mswServer.use(
-      http.get('/api/jobs/:id', () => {
+      http.get('/api/job/:id', () => {
         hits++;
         return HttpResponse.json({
           id: 'j1', kind: 'run',

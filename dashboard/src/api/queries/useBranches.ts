@@ -6,7 +6,7 @@ export function useBranches(sessionId: string | undefined) {
   return useQuery({
     queryKey: ['session', sessionId, 'branches'],
     queryFn: () =>
-      api.get<{ branches: Branch[] }>(`/sessions/${sessionId}/branches`).then(r => r.branches),
+      api.get<{ branches: Branch[] }>(`/session/${sessionId}/branches`).then(r => r.branches),
     enabled: !!sessionId,
   });
 }

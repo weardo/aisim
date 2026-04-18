@@ -5,7 +5,7 @@ import type { Job } from '../types';
 export function useJob(jobId: string | null) {
   return useQuery({
     queryKey: ['job', jobId],
-    queryFn: () => api.get<Job>(`/jobs/${jobId}`),
+    queryFn: () => api.get<Job>(`/job/${jobId}`),
     enabled: !!jobId,
     refetchInterval: q => {
       const status = q.state.data?.status;

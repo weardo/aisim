@@ -20,12 +20,14 @@ const coefficients: Coefficient[] = [
 ];
 
 const sessionBase: Session = {
-  id: 'ses_a5c3',
+  session_id: 'ses_a5c3',
   scenario: 'baseline',
-  status: 'complete',
+  scenario_path: 'scenarios/baseline.yaml',
   created_at: '2026-04-18T10:00:00Z',
-  current_tick: 100,
-  total_ticks: 100,
+  last_touched_at: '2026-04-18T10:01:00Z',
+  expires_at: '2026-04-19T10:00:00Z',
+  branch_count: 1,
+  world_rehydrated: true,
 };
 
 const branchMain: Branch = {
@@ -79,14 +81,24 @@ export const defaultHandlers = [
       { path_signature: 'mil:alliance:nato', confirmed: 15, missed: 5, accuracy: 0.75 },
     ],
   })),
+  // Collection — plural
   http.get(`${BASE}/sessions`, () => HttpResponse.json({ sessions: [sessionBase] })),
-  http.post(`${BASE}/sessions`, async () => {
-    const jid = 'job_' + Math.random().toString(36).slice(2, 8);
-    return HttpResponse.json({ session_id: 'ses_new', job_id: jid });
+  // Instance — singular
+  http.get(`${BASE}/session/:id`, ({ params }) =>
+    HttpResponse.json({ ...sessionBase, session_id: params.id as string })),
+  http.post(`${BASE}/session`, async () => {
+    return HttpResponse.json({ session_id: 'ses_new' });
   }),
-  http.get(`${BASE}/sessions/:id`, ({ params }) =>
-    HttpResponse.json({ ...sessionBase, id: params.id as string })),
-  http.get(`${BASE}/sessions/:id/branches`, () => HttpResponse.json({ branches: [branchMain] })),
+  http.post(`${BASE}/session/:id/simulate`, () => {
+    return HttpResponse.json({ job_id: 'job_mock' });
+  }),
+  // Branches — singular base path
+  http.get(`${BASE}/session/:id/branches`, () => HttpResponse.json({ branches: [branchMain] })),
+  http.post(`${BASE}/session/:id/branch`, () => HttpResponse.json<Branch>({
+    id: 'br_new', name: 'fork-1', parent_branch_id: 'br_main',
+    fork_tick: 50, created_at: new Date().toISOString(), last_tick: 50,
+  })),
+  // State / events on sessions (plural convention per spec)
   http.get(`${BASE}/sessions/:id/state`, ({ request, params }) => {
     const url = new URL(request.url);
     const tick = Number(url.searchParams.get('tick') ?? 0);
@@ -109,11 +121,8 @@ export const defaultHandlers = [
     ],
     edges: [{ from: 'e_5', to: 'e_10', weight: 0.5, rule: 'rule:trade-propagation' }],
   })),
-  http.post(`${BASE}/sessions/:id/branches`, () => HttpResponse.json<Branch>({
-    id: 'br_new', name: 'fork-1', parent_branch_id: 'br_main',
-    fork_tick: 50, created_at: new Date().toISOString(), last_tick: 50,
-  })),
-  http.get(`${BASE}/jobs/:id`, ({ params }) => HttpResponse.json<Job>({
+  // Jobs — singular for GET, plural for cancel (per spec asymmetry)
+  http.get(`${BASE}/job/:id`, ({ params }) => HttpResponse.json<Job>({
     id: params.id as string, kind: 'run', status: 'complete',
     progress: 1, session_id: 'ses_a5c3',
   })),

@@ -6,7 +6,7 @@ export function useForkBranch(sessionId: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: { fromTick: number; name?: string }) =>
-      api.post<Branch>(`/sessions/${sessionId}/branches`, input),
+      api.post<Branch>(`/session/${sessionId}/branch`, input),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['session', sessionId, 'branches'] }),
   });
 }

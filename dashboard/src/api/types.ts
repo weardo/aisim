@@ -6,12 +6,19 @@ export type EntityId = string;
 export type SessionStatus = 'queued' | 'running' | 'complete' | 'failed' | 'cancelled';
 
 export interface Session {
-  id: SessionId;
+  session_id: SessionId;
   scenario: string;
-  status: SessionStatus;
+  scenario_path: string;
   created_at: string;
-  current_tick: number;
-  total_ticks: number;
+  last_touched_at: string;
+  expires_at: string;
+  branch_count: number;
+  world_rehydrated: boolean;
+  // Optional extensions for UI convenience — not from API but inferred from jobs
+  status?: SessionStatus;
+  current_tick?: number;
+  total_ticks?: number;
+  job_id?: string;
   error?: string;
 }
 

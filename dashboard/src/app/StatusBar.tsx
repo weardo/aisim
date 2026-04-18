@@ -23,8 +23,10 @@ export function StatusBar() {
       {session ? (
         <>
           <span>
-            ● <span style={{ color: statusColor(session.status) }}>{session.status}</span>
-            {' · '}tick {tick ?? session.current_tick}/{session.total_ticks}
+            ● <span style={{ color: statusColor(session.status) }}>{session.status ?? session.scenario}</span>
+            {session.total_ticks !== undefined && (
+              <>{' · '}tick {tick ?? session.current_tick ?? 0}/{session.total_ticks}</>
+            )}
           </span>
           {cal && (
             <button
@@ -54,7 +56,7 @@ const ghostBtn: React.CSSProperties = {
   cursor: 'pointer', fontSize: 11, fontFamily: 'var(--font-mono)',
 };
 
-function statusColor(s: string) {
+function statusColor(s: string | undefined) {
   switch (s) {
     case 'running': return 'var(--text-accent)';
     case 'complete': return 'var(--text-success)';

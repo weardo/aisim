@@ -30,10 +30,10 @@ export function LandingPage() {
       {error && <div style={{ color: 'var(--text-error)' }}>Failed to load sessions.</div>}
       <ul style={{ listStyle: 'none', padding: 0, marginTop: 8 }}>
         {sessions?.slice(0, 3).map(s => (
-          <li key={s.id} style={{ padding: 8, borderBottom: '1px solid var(--border-subtle)' }}>
-            <Link to={`/s/${s.id}`} style={{ color: 'var(--text-primary)', textDecoration: 'none' }}>
+          <li key={s.session_id} style={{ padding: 8, borderBottom: '1px solid var(--border-subtle)' }}>
+            <Link to={`/s/${s.session_id}`} style={{ color: 'var(--text-primary)', textDecoration: 'none' }}>
               <span style={{ color: statusColor(s.status) }}>●</span>{' '}
-              {s.scenario} <code style={{ color: 'var(--text-muted)' }}>{s.id}</code>
+              {s.scenario} <code style={{ color: 'var(--text-muted)' }}>{s.session_id}</code>
             </Link>
           </li>
         ))}
@@ -46,7 +46,7 @@ export function LandingPage() {
   );
 }
 
-function statusColor(s: string): string {
+function statusColor(s: string | undefined): string {
   switch (s) {
     case 'running': return 'var(--text-accent)';
     case 'complete': return 'var(--text-success)';

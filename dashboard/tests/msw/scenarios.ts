@@ -11,20 +11,38 @@ export const scenarios = {
   ],
 
   runningSession: [
-    http.get(`${BASE}/sessions/:id`, ({ params }) => HttpResponse.json<Session>({
-      id: params.id as string, scenario: 'baseline', status: 'running',
-      created_at: '2026-04-18T10:00:00Z', current_tick: 200, total_ticks: 1000,
+    http.get(`${BASE}/session/:id`, ({ params }) => HttpResponse.json<Session>({
+      session_id: params.id as string,
+      scenario: 'baseline',
+      scenario_path: 'scenarios/baseline.yaml',
+      created_at: '2026-04-18T10:00:00Z',
+      last_touched_at: '2026-04-18T10:01:00Z',
+      expires_at: '2026-04-19T10:00:00Z',
+      branch_count: 1,
+      world_rehydrated: true,
+      status: 'running',
+      current_tick: 200,
+      total_ticks: 1000,
     })),
-    http.get(`${BASE}/jobs/:id`, ({ params }) => HttpResponse.json<Job>({
+    http.get(`${BASE}/job/:id`, ({ params }) => HttpResponse.json<Job>({
       id: params.id as string, kind: 'run', status: 'running',
       progress: 0.2, session_id: 'ses_a5c3',
     })),
   ],
 
   failedSession: [
-    http.get(`${BASE}/sessions/:id`, ({ params }) => HttpResponse.json<Session>({
-      id: params.id as string, scenario: 'baseline', status: 'failed',
-      created_at: '2026-04-18T10:00:00Z', current_tick: 47, total_ticks: 100,
+    http.get(`${BASE}/session/:id`, ({ params }) => HttpResponse.json<Session>({
+      session_id: params.id as string,
+      scenario: 'baseline',
+      scenario_path: 'scenarios/baseline.yaml',
+      created_at: '2026-04-18T10:00:00Z',
+      last_touched_at: '2026-04-18T10:01:00Z',
+      expires_at: '2026-04-19T10:00:00Z',
+      branch_count: 1,
+      world_rehydrated: false,
+      status: 'failed',
+      current_tick: 47,
+      total_ticks: 100,
       error: 'RulesEngine: rule X threw KeyError on entity Y',
     })),
   ],
