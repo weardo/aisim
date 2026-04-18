@@ -7,15 +7,28 @@ export interface EntityHistoryPoint {
   components: Record<string, Record<string, number>>;
 }
 
+const MAX_SAMPLES = 6;
+
+export function pickTicks(fromTick: number, toTick: number): number[] {
+  const span = Math.max(0, toTick - fromTick);
+  if (span === 0) return [fromTick];
+  const count = Math.min(MAX_SAMPLES, span + 1);
+  const step = span / (count - 1);
+  const ticks: number[] = [];
+  for (let i = 0; i < count; i++) {
+    ticks.push(Math.round(fromTick + i * step));
+  }
+  // Dedupe in case rounding collapses
+  return Array.from(new Set(ticks));
+}
+
 export function useEntityHistory(
   sessionId: string | undefined,
   entityId: string | null,
   fromTick: number,
   toTick: number,
-  step: number = 5,
 ) {
-  const ticks: number[] = [];
-  for (let t = fromTick; t <= toTick; t += step) ticks.push(t);
+  const ticks = pickTicks(fromTick, toTick);
 
   const results = useQueries({
     queries: ticks.map(t => ({
