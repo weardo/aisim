@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+import json
+import threading
+import uuid
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Callable, Literal
+
+import duckdb
+
+
+JobStatus = Literal["pending", "running", "done", "failed", "cancelled"]
+
+
+@dataclass
+class Job:
+    job_id: str
+    session_id: str | None
+    status: JobStatus
+    endpoint: str
+    submitted_at: datetime
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    progress: float | None = None
+    result: Any = None
+    error: dict[str, Any] | None = None
+    _future: Future | None = field(default=None, repr=False, compare=False)
+
+
+def _json_or_none(value: Any) -> str | None:
+    if value is None:
+        return None
+    try:
+        return json.dumps(value, default=str)
+    except (TypeError, ValueError):
+        return json.dumps(str(value))
+
+
+def _json_parse(s: str | None) -> Any:
+    if s is None:
+        return None
+    try:
+        return json.loads(s)
+    except (TypeError, ValueError):
+        return None
+
+
+class JobRegistry:
+    """Thread-pool backed async job runner with DuckDB persistence."""
+
+    def __init__(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        max_workers: int = 4,
+        job_ttl_seconds: int = 3600,
+    ) -> None:
+        self._conn = conn
+        self._ttl = job_ttl_seconds
+        self._executor = ThreadPoolExecutor(max_workers=max_workers)
+        self._lock = threading.Lock()
+        self._reset_in_flight_on_startup()
+
+    def _reset_in_flight_on_startup(self) -> None:
+        """§7.1 — any row left in 'pending'/'running' is crash-inconsistent."""
+        restart_err = json.dumps({
+            "code": "ServerRestart",
+            "message": "Job was in flight when the server restarted",
+            "details": {},
+        })
+        self._conn.execute(
+            "UPDATE jobs SET status = 'failed', error_json = ?, "
+            "completed_at = NOW() "
+            "WHERE status IN ('pending', 'running')",
+            [restart_err],
+        )
+
+    def submit(
+        self,
+        fn: Callable[..., Any],
+        endpoint: str,
+        session_id: str | None = None,
+        request_body: Any | None = None,
+        *args,
+        **kwargs,
+    ) -> str:
+        job_id = uuid.uuid4().hex
+        now = datetime.utcnow()
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO jobs (job_id, session_id, status, submitted_at, "
+                "endpoint, request_json) "
+                "VALUES (?, ?, 'pending', ?, ?, ?)",
+                [job_id, session_id, now, endpoint,
+                 _json_or_none(request_body)],
+            )
+        self._executor.submit(self._run_job, job_id, fn, args, kwargs)
+        return job_id
+
+    def _run_job(self, job_id: str, fn: Callable, args: tuple, kwargs: dict) -> None:
+        started = datetime.utcnow()
+        with self._lock:
+            self._conn.execute(
+                "UPDATE jobs SET status = 'running', started_at = ? "
+                "WHERE job_id = ?",
+                [started, job_id],
+            )
+        try:
+            result = fn(*args, **kwargs)
+        except Exception as exc:
+            completed = datetime.utcnow()
+            error = {
+                "code": type(exc).__name__,
+                "message": str(exc),
+                "details": {},
+            }
+            with self._lock:
+                self._conn.execute(
+                    "UPDATE jobs SET status = 'failed', error_json = ?, "
+                    "completed_at = ? WHERE job_id = ?",
+                    [json.dumps(error), completed, job_id],
+                )
+            return
+
+        completed = datetime.utcnow()
+        with self._lock:
+            self._conn.execute(
+                "UPDATE jobs SET status = 'done', result_json = ?, "
+                "completed_at = ? WHERE job_id = ?",
+                [_json_or_none(result), completed, job_id],
+            )
+
+    def get(self, job_id: str) -> Job | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT job_id, session_id, status, endpoint, submitted_at, "
+                "started_at, completed_at, progress, result_json, error_json "
+                "FROM jobs WHERE job_id = ?",
+                [job_id],
+            ).fetchone()
+        if row is None:
+            return None
+        return Job(
+            job_id=row[0],
+            session_id=row[1],
+            status=row[2],
+            endpoint=row[3],
+            submitted_at=row[4],
+            started_at=row[5],
+            completed_at=row[6],
+            progress=row[7],
+            result=_json_parse(row[8]),
+            error=_json_parse(row[9]),
+        )
+
+    def cancel(self, job_id: str) -> bool:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE jobs SET status = 'cancelled', completed_at = NOW() "
+                "WHERE job_id = ? AND status IN ('pending', 'running')",
+                [job_id],
+            )
+        job = self.get(job_id)
+        return job is not None and job.status == "cancelled"
+
+    def gc(self) -> int:
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM jobs "
+                "WHERE completed_at IS NOT NULL "
+                "AND completed_at < NOW() - INTERVAL (ttl_seconds) SECOND"
+            )
+        return 0
+
+    def shutdown(self) -> None:
+        self._executor.shutdown(wait=False)
