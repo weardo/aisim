@@ -70,6 +70,9 @@ def create_app(
     app.state.audit_queue = audit_queue
     app.state.audit_retention_days = audit_retention
     app.state.state_cache = StateCache()
+    # Per-session asyncio locks for world-reading endpoints.
+    # Populated lazily on first request via get_session_lock() in locks.py.
+    app.state.session_locks: dict = {}
 
     app.add_middleware(
         CORSMiddleware,

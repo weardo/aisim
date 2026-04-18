@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Query, Request
 
 from aisim.api_server.errors import SessionNotFoundError
+from aisim.api_server.locks import get_session_lock
 
 
 router = APIRouter()
@@ -180,14 +183,90 @@ def timeline(
     return {"job_id": job_id}
 
 
+def _compute_state_snapshot(sess, session_id: str, branch_id: str, tick: int) -> dict:
+    """Blocking body of the state snapshot — runs in a worker thread.
+
+    Reads the nearest ECS checkpoint and the Kuzu graph temporal view, then
+    assembles the Snapshot dict.  Returns a dict with an ``"error"`` key on
+    any exception so the caller can degrade gracefully without caching.
+    """
+    try:
+        world = sess.get_world()
+        checkpoint_dir: str = getattr(world, "_checkpoint_dir", None) or ""
+
+        # ------------------------------------------------------------------
+        # 1. Components: read from nearest components checkpoint <= tick
+        # ------------------------------------------------------------------
+        comp_data = _read_components_at_tick(checkpoint_dir, float(tick))
+
+        # ------------------------------------------------------------------
+        # 2. Entity metadata: names + types from the Kuzu graph and registry
+        # ------------------------------------------------------------------
+        id_to_name: dict[int, str] = getattr(world.registry, "_id_to_name", {})
+
+        eid_to_type: dict[int, str] = {}
+        try:
+            result = world.graph._conn.execute(
+                "MATCH (e:Entity) RETURN e.eid, e.entity_type"
+            )
+            while result.has_next():
+                r = result.get_next()
+                eid_to_type[int(r[0])] = str(r[1]) if r[1] else "entity"
+        except Exception:
+            pass
+
+        all_eids: set[int] = set(id_to_name.keys()) | set(comp_data.keys())
+
+        entities = []
+        for eid in sorted(all_eids):
+            name = id_to_name.get(eid, str(eid))
+            entity_type = eid_to_type.get(eid, "entity")
+            components = comp_data.get(eid, {})
+            entities.append({
+                "id": str(eid),
+                "name": name,
+                "type": entity_type,
+                # "domain" is not stored as a first-class field; derive a
+                # best-effort value from whichever component is present,
+                # or fall back to entity_type (e.g. "nation", "corporation").
+                "domain": entity_type,
+                "components": components,
+            })
+
+        # ------------------------------------------------------------------
+        # 3. Relationships: from graph temporal view
+        # ------------------------------------------------------------------
+        relationships = _read_relationships_at_tick(world, float(tick), checkpoint_dir)
+
+    except Exception as exc:
+        # Graceful degradation — return a valid but empty Snapshot.
+        # The "error" key prevents caching so transient failures can be retried.
+        return {
+            "session_id": session_id,
+            "branch_id": branch_id,
+            "tick": tick,
+            "entities": [],
+            "relationships": [],
+            "error": str(exc),
+        }
+
+    return {
+        "session_id": session_id,
+        "branch_id": branch_id,
+        "tick": tick,
+        "entities": entities,
+        "relationships": relationships,
+    }
+
+
 @router.get("/session/{session_id}/state")
-def get_state_at_tick(
+async def get_state_at_tick(
     session_id: str,
     request: Request,
     tick: int = Query(..., ge=0),
     branch_id: str = Query(default="main"),
 ):
-    """Sync ECS snapshot at a specific tick for dashboard views.
+    """Async ECS snapshot at a specific tick for dashboard views.
 
     Returns a ``Snapshot`` object compatible with the dashboard's
     ``useTickSnapshot`` hook:
@@ -220,88 +299,42 @@ def get_state_at_tick(
     cache on ``app.state.state_cache`` (max 1000 entries).  Error responses
     are never cached so transient failures can be retried.  The cache is
     invalidated when the session is deleted.
-    """
-    sess = _require_session(request, session_id)
 
-    # ------------------------------------------------------------------
-    # Cache check — serve from memory if available
-    # ------------------------------------------------------------------
+    Concurrent requests for the same session serialize via a per-session
+    ``asyncio.Lock`` — requests await the lock without holding a FastAPI
+    thread, so unrelated endpoints (e.g. ``GET /api/sessions``) are never
+    starved by world-reading I/O.
+    """
+    # 1. Cache hit: short-circuit — no lock acquired, no thread borrowed.
     cache = request.app.state.state_cache
     cached = cache.get(session_id, tick)
     if cached is not None:
         return cached
 
-    try:
-        world = sess.get_world()
-        checkpoint_dir: str = getattr(world, "_checkpoint_dir", None) or ""
+    # 2. Session existence check — cheap DuckDB lookup only.
+    store = request.app.state.sessions
+    sess = store.get(session_id)
+    if sess is None:
+        raise SessionNotFoundError(session_id)
+    store.touch(session_id)
 
-        # ------------------------------------------------------------------
-        # 1. Components: read from nearest components checkpoint <= tick
-        # ------------------------------------------------------------------
-        comp_data = _read_components_at_tick(checkpoint_dir, float(tick))
+    # 3. Per-session lock: serialize Kuzu/Parquet access for this session.
+    #    Waiters release the event-loop thread while blocked — they do NOT
+    #    hold a FastAPI anyio thread during the wait.
+    lock = get_session_lock(request.app, session_id)
+    async with lock:
+        # Double-check cache inside the lock: another waiter may have already
+        # computed (and cached) the result while we were waiting.
+        cached = cache.get(session_id, tick)
+        if cached is not None:
+            return cached
 
-        # ------------------------------------------------------------------
-        # 2. Entity metadata: names + types from the Kuzu graph and registry
-        # ------------------------------------------------------------------
-        # Build a name lookup from the EntityRegistry (always available)
-        id_to_name: dict[int, str] = getattr(world.registry, "_id_to_name", {})
+        # 4. Offload blocking I/O to a worker thread; await frees the event loop.
+        response = await asyncio.to_thread(
+            _compute_state_snapshot, sess, session_id, branch_id, tick,
+        )
 
-        # Pull entity_type from Kuzu Entity nodes (authoritative)
-        eid_to_type: dict[int, str] = {}
-        try:
-            result = world.graph._conn.execute(
-                "MATCH (e:Entity) RETURN e.eid, e.entity_type"
-            )
-            while result.has_next():
-                r = result.get_next()
-                eid_to_type[int(r[0])] = str(r[1]) if r[1] else "entity"
-        except Exception:
-            pass
-
-        # Build entity list — include every entity known to the registry,
-        # whether or not the checkpoint captured components for it.
-        all_eids: set[int] = set(id_to_name.keys()) | set(comp_data.keys())
-
-        entities = []
-        for eid in sorted(all_eids):
-            name = id_to_name.get(eid, str(eid))
-            entity_type = eid_to_type.get(eid, "entity")
-            components = comp_data.get(eid, {})
-            entities.append({
-                "id": str(eid),
-                "name": name,
-                "type": entity_type,
-                # "domain" is not stored as a first-class field; derive a
-                # best-effort value from whichever component is present,
-                # or fall back to entity_type (e.g. "nation", "corporation").
-                "domain": entity_type,
-                "components": components,
-            })
-
-        # ------------------------------------------------------------------
-        # 3. Relationships: from graph temporal view
-        # ------------------------------------------------------------------
-        relationships = _read_relationships_at_tick(world, float(tick), checkpoint_dir)
-
-    except Exception as exc:
-        # Graceful degradation — return a valid but empty Snapshot so the
-        # dashboard doesn't crash; the error field is informational.
-        # Do NOT cache error responses — allow retry to succeed.
-        return {
-            "session_id": session_id,
-            "branch_id": branch_id,
-            "tick": tick,
-            "entities": [],
-            "relationships": [],
-            "error": str(exc),
-        }
-
-    response = {
-        "session_id": session_id,
-        "branch_id": branch_id,
-        "tick": tick,
-        "entities": entities,
-        "relationships": relationships,
-    }
-    cache.put(session_id, tick, response)
+    # Cache only successful responses (no "error" key).
+    if "error" not in response:
+        cache.put(session_id, tick, response)
     return response
