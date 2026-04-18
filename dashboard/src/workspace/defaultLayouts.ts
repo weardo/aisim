@@ -1,0 +1,38 @@
+import type { WorkspaceState } from '@/state/workspaceStore';
+
+export const defaultLayouts: Record<string, WorkspaceState> = {
+  overview: {
+    layout: {
+      direction: 'row',
+      first: 'net',
+      second: { direction: 'column', first: 'tl', second: 'cons', splitPercentage: 50 },
+      splitPercentage: 50,
+    },
+    panels: {
+      net: { kind: 'network', params: {} },
+      tl: { kind: 'timeline', params: {} },
+      cons: { kind: 'consequences', params: {} },
+    },
+  },
+  analyst: {
+    layout: {
+      direction: 'row',
+      first: 'net',
+      second: { direction: 'column', first: 'ent', second: 'tl', splitPercentage: 80 },
+      splitPercentage: 40,
+    },
+    panels: {
+      net: { kind: 'network', params: {} },
+      ent: { kind: 'entity', params: {} },
+      tl: { kind: 'timeline', params: {} },
+    },
+  },
+  calibration: {
+    layout: { direction: 'column', first: 'acc', second: 'tl', splitPercentage: 60 },
+    panels: {
+      acc: { kind: 'accuracy', params: {} },
+      tl: { kind: 'timeline', params: {} },
+    },
+  },
+  empty: { layout: null, panels: {} },
+};

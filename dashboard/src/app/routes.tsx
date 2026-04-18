@@ -1,6 +1,7 @@
 import type { RouteObject } from 'react-router';
 import { AppShell } from './AppShell';
 import { LandingPage } from '@/views/landing/LandingPage';
+import { Workspace } from '@/workspace/Workspace';
 
 export const routes: RouteObject[] = [
   {
@@ -9,10 +10,10 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, element: <LandingPage /> },
       { path: 'new', element: <LandingPage /> },
-      { path: 's/:sessionId', element: <div>Session (placeholder)</div> },
-      { path: 's/:sessionId/b/:branchId', element: <div>Branch (placeholder)</div> },
-      { path: 's/:sessionId/b/:branchId/t/:tick', element: <div>Tick (placeholder)</div> },
-      { path: 's/:sessionId/t/:tick', element: <div>Tick without explicit branch (placeholder)</div> },
+      { path: 's/:sessionId', element: <Workspace /> },
+      { path: 's/:sessionId/b/:branchId', element: <Workspace /> },
+      { path: 's/:sessionId/b/:branchId/t/:tick', element: <Workspace /> },
+      { path: 's/:sessionId/t/:tick', element: <Workspace /> },
     ],
   },
 ];
