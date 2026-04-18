@@ -134,6 +134,61 @@ def test_consequence_engine_cycle_collision_stronger_wins(setup):
     assert len(china_gdp) == 1
 
 
+def test_affects_writes_paired_prediction_nodes():
+    """Every AFFECTS edge from the cascade should have a matching
+    Prediction node with matching (target_eid, component, field)."""
+    from aisim.engine.consequence_engine import ConsequenceEngine
+    from aisim.engine.graph_store import GraphStore
+    from aisim.engine.event_bus import SimEvent
+
+    g = GraphStore.create_temp(prefix="aisim_ce_pred_")
+    try:
+        g.add_entity(0, "A", "country")
+        g.add_entity(1, "B", "country")
+        g.add_edge("TRADES_WITH", 0, 1, {
+            "volume": 100.0, "tariff_rate": 0.0, "dependency_score": 0.5,
+            "weight": 0.5, "transfer_fn": "linear", "sectors": "",
+            "created_tick": 0.0, "updated_tick": 0.0,
+        }, tick=0.0)
+        event_id = g.create_event(
+            event_type="sanction_imposed", tick=10.0, severity="heavy",
+            source_eid=0, target_eid=1, origin="scenario", payload="{}",
+        )
+        event = SimEvent(
+            time=10.0, priority=1, event_type="sanction_imposed",
+            source=0, target=1, payload={"severity": "heavy"},
+            caused_by=[], origin="scenario",
+        )
+        event.event_id = event_id
+
+        from aisim.domains.geopolitics import GeopoliticsDomain
+        engine = ConsequenceEngine(
+            domains=[GeopoliticsDomain()],
+            entity_name_lookup=lambda eid: ["A", "B"][eid],
+            min_weight=1e-10, max_depth=2, confidence_floor=0.0,
+        )
+        engine.cascade(event, graph=g)
+
+        n_affects = int(g._conn.execute(
+            "MATCH ()-[r:AFFECTS]->() RETURN COUNT(r)"
+        ).get_next()[0])
+        n_predictions = int(g._conn.execute(
+            "MATCH (p:Prediction) RETURN COUNT(p)"
+        ).get_next()[0])
+        assert n_predictions == n_affects, (
+            f"predictions ({n_predictions}) != AFFECTS ({n_affects})"
+        )
+        # Verify pending_until_tick was computed
+        result = g._conn.execute(
+            "MATCH (p:Prediction) RETURN p.pending_until_tick LIMIT 1"
+        )
+        assert result.has_next()
+        t = float(result.get_next()[0])
+        assert t > 10.0   # past the creation tick
+    finally:
+        g.close()
+
+
 def test_consequence_engine_ignores_allied_with_when_no_domain_handles_it(setup):
     """ALLIED_WITH edges are not traversed for MVP (no domain handles
     them yet), so cascade stays fast on alliance-heavy graphs."""

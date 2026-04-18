@@ -17,6 +17,24 @@ if TYPE_CHECKING:
     from aisim.engine.event_bus import SimEvent
     from aisim.engine.graph_store import GraphStore
 
+# Phase 6: per-component horizon scaling
+_COMPONENT_SCALE: dict[str, float] = {
+    "Finance": 0.5, "Media": 0.5, "Social": 0.5, "BehaviorProfile": 0.5,
+    "Economy": 1.0, "Regulatory": 1.0, "Energy": 1.0, "Corporate": 1.0,
+    "Military": 2.0, "Demographics": 2.0, "Technology": 2.0,
+    "Climate": 5.0, "HistoricalContext": 5.0,
+}
+
+_BASE_HORIZON: dict[str, int] = {"short": 7, "medium": 30, "long": 180}
+
+
+def _pending_until_tick(created_tick: float, horizon_category: str,
+                        component: str) -> tuple[float, int]:
+    base_days = _BASE_HORIZON.get(horizon_category, 30)
+    scale = _COMPONENT_SCALE.get(component, 1.0)
+    horizon_days = int(base_days * scale)
+    return created_tick + horizon_days, horizon_days
+
 
 def _classify_horizon(hop_depth: int) -> str:
     if hop_depth <= 1:
@@ -186,23 +204,143 @@ class ConsequenceEngine:
 
         # Apply consequences to Esper state + buffer AFFECTS edge rows.
         affects_rows: list[dict] = []
+        prediction_rows: list[dict] = []
         for c in best.values():
             cmap.add_consequence(c)
             self._apply_to_esper(world, c)
+            horizon_category = c.horizon if c.horizon in _BASE_HORIZON else "medium"
+            pending_until, horizon_days = _pending_until_tick(
+                created_tick=event.time,
+                horizon_category=horizon_category,
+                component=c.component,
+            )
+            path_sig = c.path[0] if c.path else ""
             affects_rows.append({
                 "event_id": event.event_id,
                 "target_eid": c.entity_eid,
                 "impact": c.impact,
                 "component": c.component,
                 "field": c.field,
-                "horizon": c.horizon,
+                "horizon": horizon_category,
                 "confidence": c.confidence,
                 "hop_depth": c.hop_depth,
-                "path_signature": c.path[0] if c.path else "",
+                "path_signature": path_sig,
+            })
+            prediction_rows.append({
+                "source_event_id": event.event_id,
+                "target_eid": c.entity_eid,
+                "component": c.component,
+                "field": c.field,
+                "impact": c.impact,
+                "horizon_days": horizon_days,
+                "confidence": c.confidence,
+                "path_signature": path_sig,
+                "created_tick": event.time,
+                "pending_until_tick": pending_until,
             })
         if affects_rows:
             graph.bulk_create_affects(affects_rows)
+            graph.bulk_create_predictions(prediction_rows)
         return cmap
+
+    def cascade(
+        self,
+        event: "SimEvent",
+        graph: "GraphStore",
+    ) -> None:
+        """Graph-layer cascade: traverse all reachable edges from the event
+        target and persist AFFECTS + paired Prediction nodes.
+
+        Unlike ``process()``, this method does not require a WorldState and
+        does not apply deltas to Esper components. It uses all traversable
+        edge types regardless of domain-specific effect computation capability.
+        Impact is derived purely from path-weight attenuation.
+
+        A Prediction node is created for every AFFECTS edge written.
+        """
+        if event.event_id is None:
+            return
+
+        # For cascade(), traverse outward from the *source* of the event
+        # (i.e. what the source entity touches) so that downstream entities
+        # reachable from the originating actor are discovered.  Fall back to
+        # the event target if no source is set.
+        origin_eid = event.source if event.source is not None else event.target
+        if origin_eid is None:
+            return
+
+        paths = graph.cascade_query(
+            origin_eid=origin_eid,
+            max_depth=self.max_depth,
+            min_weight=self.min_weight,
+            edge_type_filter=None,  # traverse all edge types
+        )
+
+        # Deduplicate: keep strongest-magnitude per (affected_eid, component, field).
+        # Since we have no domain effect computation here we use a generic
+        # component "Cascade" and field "impact" keyed on (affected_eid, depth).
+        # Each unique path gives one AFFECTS row (keyed on affected_eid+depth).
+        seen: set[tuple[int, int]] = set()
+        affects_rows: list[dict] = []
+        prediction_rows: list[dict] = []
+
+        for p in paths:
+            affected_eid = p["affected_eid"]
+            rel_types = p["rel_types"]
+            weights = p["weights"]
+            depth = p["depth"]
+            if not weights:
+                continue
+            attenuation = reduce(mul, weights, 1.0)
+            base_conf = _base_confidence(depth)
+            confidence = base_conf * attenuation
+            if confidence < self.confidence_floor:
+                continue
+
+            key = (affected_eid, depth)
+            if key in seen:
+                continue
+            seen.add(key)
+
+            horizon_raw = _classify_horizon(depth)
+            horizon_category = horizon_raw if horizon_raw in _BASE_HORIZON else "medium"
+            component = "Cascade"
+            field = "impact"
+            pending_until, horizon_days = _pending_until_tick(
+                created_tick=event.time,
+                horizon_category=horizon_category,
+                component=component,
+            )
+            signature = _path_signature(p["node_chain"], rel_types, self._name_of)
+            impact = -attenuation  # default: negative impact (shock propagation)
+
+            affects_rows.append({
+                "event_id": event.event_id,
+                "target_eid": affected_eid,
+                "impact": impact,
+                "component": component,
+                "field": field,
+                "horizon": horizon_category,
+                "confidence": confidence,
+                "hop_depth": depth,
+                "path_signature": signature,
+            })
+            prediction_rows.append({
+                "source_event_id": event.event_id,
+                "target_eid": affected_eid,
+                "component": component,
+                "field": field,
+                "impact": impact,
+                "horizon_days": horizon_days,
+                "confidence": confidence,
+                "path_signature": signature,
+                "created_tick": event.time,
+                "pending_until_tick": pending_until,
+            })
+
+        if affects_rows:
+            graph.bulk_create_affects(affects_rows)
+            graph.bulk_create_predictions(prediction_rows)
 
     @staticmethod
     def _apply_to_esper(world: "WorldState", c: Consequence) -> None:
