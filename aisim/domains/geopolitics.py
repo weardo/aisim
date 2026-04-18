@@ -239,6 +239,25 @@ class GeopoliticsDomain:
 
         return changes
 
+    def event_impact(self, event_type, source, target, world_state):
+        """Phase 6: domain-specific impact enrichment for prediction matcher.
+        Returns extra ImpactRules to APPEND to the static table."""
+        from aisim.evolution.impact_table import ImpactRule
+
+        extra: list[ImpactRule] = []
+        if event_type == "sanction_imposed" and world_state is not None:
+            is_oil = getattr(world_state, "is_oil_producer", None)
+            if is_oil is not None and is_oil(target):
+                extra.append(ImpactRule(
+                    component="Energy", field="production",
+                    direction=-1, strength=0.5, applies_to="target",
+                ))
+                extra.append(ImpactRule(
+                    component="Economy", field="inflation",
+                    direction=+1, strength=0.3, applies_to="target",
+                ))
+        return extra
+
     def check_thresholds(
         self,
         world: WorldState,

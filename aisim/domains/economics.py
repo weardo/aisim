@@ -415,6 +415,22 @@ class EconomicsDomain:
             ),
         ]
 
+    def event_impact(self, event_type, source, target, world_state):
+        """Phase 6: domain-specific impact enrichment for prediction matcher."""
+        from aisim.evolution.impact_table import ImpactRule
+
+        extra: list[ImpactRule] = []
+        if event_type == "trade_deal_signed":
+            extra.append(ImpactRule(
+                component="Economy", field="trade_balance",
+                direction=+1, strength=0.3, applies_to="source",
+            ))
+            extra.append(ImpactRule(
+                component="Economy", field="trade_balance",
+                direction=+1, strength=0.3, applies_to="target",
+            ))
+        return extra
+
     def check_thresholds(self, world: WorldState, current_time: float = 0.0) -> list[SimEvent]:
         events: list[SimEvent] = []
         for eid, (econ,) in world.get_entities_with(Economy):
