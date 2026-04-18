@@ -21,7 +21,7 @@ export function useEntityHistory(
     queries: ticks.map(t => ({
       queryKey: ['session', sessionId, 'tick', t, 'entity', entityId],
       queryFn: async () => {
-        const snap = await api.get<Snapshot>(`/sessions/${sessionId}/state?tick=${t}`);
+        const snap = await api.get<Snapshot>(`/session/${sessionId}/state?tick=${t}`);
         const ent = snap.entities.find(e => e.id === entityId);
         return { tick: t, components: (ent?.components as Record<string, Record<string, number>>) ?? {} };
       },

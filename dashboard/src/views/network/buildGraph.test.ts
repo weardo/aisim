@@ -25,7 +25,7 @@ describe('buildGraph', () => {
   it('colors edges by type', () => {
     const g = buildGraph(sample);
     const [edge] = g.edges();
-    expect(g.getEdgeAttribute(edge, 'type')).toBe('alliance');
+    expect(g.getEdgeAttribute(edge, 'relationshipType')).toBe('alliance');
   });
   it('ignores relationships with missing endpoints', () => {
     const badSnapshot = { ...sample, relationships: [{ source: 'a', target: 'missing', type: 'trade', strength: 0.1 }] };

@@ -23,7 +23,14 @@ export function NetworkView(_: ViewProps) {
   useEffect(() => {
     if (!snapshot || !containerRef.current) return;
     const graph = buildGraph(snapshot);
-    forceAtlas2.assign(graph, { iterations: 80, settings: forceAtlas2.inferSettings(graph) });
+    const fa2Settings = {
+      ...forceAtlas2.inferSettings(graph),
+      gravity: 1,
+      scalingRatio: 50,
+      strongGravityMode: true,
+      slowDown: 5,
+    };
+    forceAtlas2.assign(graph, { iterations: 300, settings: fa2Settings });
     if (selectedEntity && graph.hasNode(selectedEntity)) {
       graph.setNodeAttribute(selectedEntity, 'highlighted', true);
     }

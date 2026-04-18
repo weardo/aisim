@@ -28,7 +28,45 @@ html, body, #root {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Override react-mosaic Blueprint dark styles where needed */
-.mosaic-blueprint-theme.bp5-dark { background: var(--bg-app); }
-.mosaic-blueprint-theme .mosaic-window { background: var(--bg-tile); border: 1px solid var(--border-subtle); }
-.mosaic-blueprint-theme .mosaic-window-toolbar { background: var(--bg-panel); height: 32px; }
+/* Override react-mosaic Blueprint styles — match their selector specificity */
+.mosaic.mosaic-blueprint-theme { background: var(--bg-app); }
+.mosaic.mosaic-blueprint-theme .mosaic-window,
+.mosaic.mosaic-blueprint-theme .mosaic-preview {
+  background: var(--bg-tile);
+  box-shadow: none;
+}
+.mosaic.mosaic-blueprint-theme .mosaic-window .mosaic-window-toolbar,
+.mosaic.mosaic-blueprint-theme .mosaic-preview .mosaic-window-toolbar {
+  background: var(--bg-panel);
+  background-image: none;
+  box-shadow: none;
+  border-bottom: 1px solid var(--border-subtle);
+  height: 32px;
+  color: var(--text-secondary);
+}
+.mosaic.mosaic-blueprint-theme .mosaic-window-title {
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+}
+.mosaic.mosaic-blueprint-theme .mosaic-window .mosaic-window-body,
+.mosaic.mosaic-blueprint-theme .mosaic-preview .mosaic-window-body {
+  background: var(--bg-tile);
+  color: var(--text-primary);
+}
+.mosaic.mosaic-blueprint-theme .mosaic-window .mosaic-window-body-overlay,
+.mosaic.mosaic-blueprint-theme .mosaic-preview .mosaic-window-body-overlay {
+  background: rgba(11, 13, 18, 0.7);
+}
+.mosaic.mosaic-blueprint-theme .mosaic-split {
+  background: transparent;
+}
+.mosaic.mosaic-blueprint-theme .mosaic-split .mosaic-split-line {
+  box-shadow: 0 0 0 1px var(--border-subtle);
+}
+.mosaic.mosaic-blueprint-theme .mosaic-split:hover .mosaic-split-line {
+  box-shadow: 0 0 0 1px var(--text-accent);
+}
+.mosaic.mosaic-blueprint-theme .mosaic-drop-target .drop-target {
+  background: rgba(122, 169, 255, 0.2);
+  border-color: var(--text-accent);
+}
