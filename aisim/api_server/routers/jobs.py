@@ -33,10 +33,31 @@ def get_job(job_id: str, request: Request):
 
 
 @router.delete("/job/{job_id}")
-def cancel_job(job_id: str, request: Request):
+def delete_job(job_id: str, request: Request):
     registry = request.app.state.jobs
     job = registry.get(job_id)
     if job is None:
         raise JobNotFoundError(job_id)
-    cancelled = registry.cancel(job_id)
+    try:
+        cancelled = registry.cancel(job_id)
+    except KeyError:
+        raise JobNotFoundError(job_id)
     return {"cancelled": cancelled, "job_id": job_id}
+
+
+@router.post("/jobs/{job_id}/cancel")
+def cancel_job(job_id: str, request: Request):
+    """Cancel a queued or running job.
+
+    For pending jobs, the future is cancelled immediately and status becomes
+    'cancelled'.  For running jobs that cannot be preempted, status becomes
+    'cancelling' and a cooperative flag is set so the job runner cleans up
+    after the current fn() call returns.
+    """
+    registry = request.app.state.jobs
+    try:
+        registry.cancel(job_id)
+    except KeyError:
+        raise JobNotFoundError(job_id)
+    record = registry.get(job_id)
+    return {"job_id": job_id, "status": record.status}

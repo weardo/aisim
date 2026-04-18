@@ -11,7 +11,7 @@ from typing import Any, Callable, Literal
 import duckdb
 
 
-JobStatus = Literal["pending", "running", "done", "failed", "cancelled"]
+JobStatus = Literal["pending", "running", "done", "failed", "cancelled", "cancelling"]
 
 
 @dataclass
@@ -26,6 +26,7 @@ class Job:
     progress: float | None = None
     result: Any = None
     error: dict[str, Any] | None = None
+    cancel_requested: bool = False
     _future: Future | None = field(default=None, repr=False, compare=False)
 
 
@@ -60,6 +61,11 @@ class JobRegistry:
         self._ttl = job_ttl_seconds
         self._executor = ThreadPoolExecutor(max_workers=max_workers)
         self._lock = threading.Lock()
+        # In-memory map of job_id -> Future for cancellation support.
+        # Only contains futures for jobs that have not yet reached a terminal state.
+        self._futures: dict[str, Future] = {}
+        # In-memory map of job_id -> cancel_requested flag for cooperative cancellation.
+        self._cancel_flags: dict[str, bool] = {}
         self._reset_in_flight_on_startup()
 
     def _reset_in_flight_on_startup(self) -> None:
@@ -95,12 +101,19 @@ class JobRegistry:
                 [job_id, session_id, now, endpoint,
                  _json_or_none(request_body)],
             )
-        self._executor.submit(self._run_job, job_id, fn, args, kwargs)
+            self._cancel_flags[job_id] = False
+            future = self._executor.submit(self._run_job, job_id, fn, args, kwargs)
+            self._futures[job_id] = future
         return job_id
 
     def _run_job(self, job_id: str, fn: Callable, args: tuple, kwargs: dict) -> None:
-        started = datetime.utcnow()
+        # Check if cancelled before even starting (future.cancel() may have raced)
         with self._lock:
+            if self._cancel_flags.get(job_id):
+                self._futures.pop(job_id, None)
+                self._cancel_flags.pop(job_id, None)
+                return
+            started = datetime.utcnow()
             self._conn.execute(
                 "UPDATE jobs SET status = 'running', started_at = ? "
                 "WHERE job_id = ?",
@@ -121,15 +134,27 @@ class JobRegistry:
                     "completed_at = ? WHERE job_id = ?",
                     [json.dumps(error), completed, job_id],
                 )
+                self._futures.pop(job_id, None)
+                self._cancel_flags.pop(job_id, None)
             return
 
         completed = datetime.utcnow()
         with self._lock:
-            self._conn.execute(
-                "UPDATE jobs SET status = 'done', result_json = ?, "
-                "completed_at = ? WHERE job_id = ?",
-                [_json_or_none(result), completed, job_id],
-            )
+            # If cancel was requested while running, honour it now
+            if self._cancel_flags.get(job_id):
+                self._conn.execute(
+                    "UPDATE jobs SET status = 'cancelled', completed_at = ? "
+                    "WHERE job_id = ?",
+                    [completed, job_id],
+                )
+            else:
+                self._conn.execute(
+                    "UPDATE jobs SET status = 'done', result_json = ?, "
+                    "completed_at = ? WHERE job_id = ?",
+                    [_json_or_none(result), completed, job_id],
+                )
+            self._futures.pop(job_id, None)
+            self._cancel_flags.pop(job_id, None)
 
     def get(self, job_id: str) -> Job | None:
         with self._lock:
@@ -155,14 +180,46 @@ class JobRegistry:
         )
 
     def cancel(self, job_id: str) -> bool:
+        """Cancel a job. Returns True if cancellation was actioned, False if already terminal.
+
+        Raises KeyError if the job does not exist.
+
+        For queued (pending) jobs, future.cancel() prevents the job from starting
+        and status becomes 'cancelled'.  For running jobs, future.cancel() returns
+        False; the cooperative cancel_requested flag is set and status becomes
+        'cancelling'.  The _run_job wrapper checks this flag after fn() returns.
+        """
         with self._lock:
-            self._conn.execute(
-                "UPDATE jobs SET status = 'cancelled', completed_at = NOW() "
-                "WHERE job_id = ? AND status IN ('pending', 'running')",
-                [job_id],
-            )
-        job = self.get(job_id)
-        return job is not None and job.status == "cancelled"
+            row = self._conn.execute(
+                "SELECT status FROM jobs WHERE job_id = ?", [job_id]
+            ).fetchone()
+            if row is None:
+                raise KeyError(job_id)
+            status = row[0]
+            if status in ("done", "failed", "cancelled"):
+                return False
+
+            future = self._futures.get(job_id)
+            cancelled_future = future.cancel() if future is not None else True
+            now = datetime.utcnow()
+            if cancelled_future:
+                # Either future hadn't started yet, or there was no future tracked.
+                self._cancel_flags[job_id] = True
+                self._conn.execute(
+                    "UPDATE jobs SET status = 'cancelled', completed_at = ? "
+                    "WHERE job_id = ?",
+                    [now, job_id],
+                )
+                self._futures.pop(job_id, None)
+                self._cancel_flags.pop(job_id, None)
+            else:
+                # Job is already running — set cooperative flag; _run_job checks it
+                self._cancel_flags[job_id] = True
+                self._conn.execute(
+                    "UPDATE jobs SET status = 'cancelling' WHERE job_id = ?",
+                    [job_id],
+                )
+        return True
 
     def gc(self) -> int:
         with self._lock:
