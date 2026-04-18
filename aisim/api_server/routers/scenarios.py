@@ -39,6 +39,11 @@ def simulate(session_id: str, req: SimulateRequest, request: Request):
     registry = request.app.state.jobs
     duck = request.app.state.db  # captured here; cursor opened per-run in worker thread
 
+    # WARM: build the world synchronously now so subsequent /state queries don't race.
+    # This takes several seconds for first-time scenario load but moves the wait
+    # from the (invisible) /state query to the (visible) Run button.
+    _ = sess.get_world()
+
     def _run():
         world = sess.get_world()
         world.quiet = True
