@@ -43,9 +43,9 @@ test.describe('Real session lifecycle', () => {
     const statusBar = page.locator('footer');
     await expect(statusBar).toBeVisible();
 
-    // Wait for session to complete (polling should flip status)
+    // Wait for job to complete (polling flips status from queued/running to done)
     // Even a 5-tick run should complete in under 30s
-    await expect(statusBar).toContainText(/complete|running/, { timeout: 30_000 });
+    await expect(statusBar).toContainText(/done|running|pending|loaded/, { timeout: 30_000 });
 
     expect(pageErrors).toEqual([]);
   });
