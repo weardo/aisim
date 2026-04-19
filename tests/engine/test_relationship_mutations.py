@@ -12,9 +12,21 @@ from aisim.engine.relationship_mutations import (
     apply_mutation,
     on_alliance_formed,
     on_ceasefire,
+    on_cultural_exchange_program,
+    on_energy_crisis,
+    on_infrastructure_investment,
+    on_military_buildup,
+    on_natural_disaster,
+    on_pandemic,
+    on_protest,
+    on_rate_cut,
+    on_rate_hike,
+    on_regime_change,
     on_sanction_imposed,
     on_sanctions_lifted,
+    on_social_media_trend,
     on_trade_deal_signed,
+    on_trade_policy_change,
     on_war_declared,
 )
 
@@ -290,7 +302,7 @@ def test_apply_mutation_swallows_attenuate_exceptions():
 # ---------------------------------------------------------------------------
 
 
-def test_registry_covers_all_six_event_types():
+def test_registry_covers_key_event_types():
     expected = {
         "sanction_imposed",
         "sanctions_lifted",
@@ -298,6 +310,18 @@ def test_registry_covers_all_six_event_types():
         "ceasefire",
         "alliance_formed",
         "trade_deal_signed",
+        "regime_change",
+        "cultural_exchange_program",
+        "military_buildup",
+        "energy_crisis",
+        "protest",
+        "pandemic",
+        "natural_disaster",
+        "infrastructure_investment",
+        "rate_cut",
+        "rate_hike",
+        "social_media_trend",
+        "trade_policy_change",
     }
     for event_type in expected:
         assert event_type in RELATIONSHIP_MUTATION_HANDLERS, (
@@ -308,3 +332,374 @@ def test_registry_covers_all_six_event_types():
 def test_registry_handlers_are_callable():
     for event_type, handler in RELATIONSHIP_MUTATION_HANDLERS.items():
         assert callable(handler), f"Handler for '{event_type}' is not callable"
+
+
+# ---------------------------------------------------------------------------
+# on_regime_change
+# ---------------------------------------------------------------------------
+
+
+def test_regime_change_attenuates_influences():
+    w, g = _mock_world()
+    ev = _FakeEvent("regime_change", 1, 2, {})
+    on_regime_change(ev, w)
+
+    g.attenuate_relationship.assert_any_call(1, 2, "INFLUENCES", factor=0.5, tick=1.0)
+
+
+def test_regime_change_attenuates_allied_with():
+    w, g = _mock_world()
+    ev = _FakeEvent("regime_change", 1, 2, {})
+    on_regime_change(ev, w)
+
+    g.attenuate_relationship.assert_any_call(1, 2, "ALLIED_WITH", factor=0.6, tick=1.0)
+
+
+def test_regime_change_no_target_noop():
+    w, g = _mock_world()
+    ev = _FakeEvent("regime_change", 1, None, {})
+    on_regime_change(ev, w)
+
+    g.attenuate_relationship.assert_not_called()
+
+
+def test_regime_change_no_source_noop():
+    w, g = _mock_world()
+    ev = _FakeEvent("regime_change", None, 2, {})
+    on_regime_change(ev, w)
+
+    g.attenuate_relationship.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# on_cultural_exchange_program
+# ---------------------------------------------------------------------------
+
+
+def test_cultural_exchange_program_strengthens_cultural_ties():
+    w, g = _mock_world()
+    ev = _FakeEvent("cultural_exchange_program", 1, 2, {"severity": "moderate"})
+    on_cultural_exchange_program(ev, w)
+
+    calls = [c for c in g.upsert_relationship.call_args_list
+             if c[0][:3] == (1, 2, "CULTURAL_TIES")]
+    assert len(calls) == 1
+    assert calls[0][1]["strength_delta"] == pytest.approx(0.5 * 0.4)  # moderate * 0.4
+
+
+def test_cultural_exchange_program_bumps_influences():
+    w, g = _mock_world()
+    ev = _FakeEvent("cultural_exchange_program", 1, 2, {"severity": "moderate"})
+    on_cultural_exchange_program(ev, w)
+
+    calls = [c for c in g.upsert_relationship.call_args_list
+             if c[0][:3] == (1, 2, "INFLUENCES")]
+    assert len(calls) == 1
+    assert calls[0][1]["strength_delta"] == pytest.approx(0.5 * 0.4 * 0.5)
+
+
+def test_cultural_exchange_program_missing_target_noop():
+    w, g = _mock_world()
+    ev = _FakeEvent("cultural_exchange_program", 1, None, {})
+    on_cultural_exchange_program(ev, w)
+
+    g.upsert_relationship.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# on_military_buildup
+# ---------------------------------------------------------------------------
+
+
+def test_military_buildup_increases_rivals():
+    w, g = _mock_world()
+    ev = _FakeEvent("military_buildup", 1, 2, {"severity": "heavy"})
+    on_military_buildup(ev, w)
+
+    g.upsert_relationship.assert_called_once()
+    args, kwargs = g.upsert_relationship.call_args
+    assert args[:3] == (1, 2, "RIVALS")
+    assert kwargs["strength_delta"] == pytest.approx(SEVERITY_TO_DELTA["heavy"] * 0.3)
+
+
+def test_military_buildup_missing_target_noop():
+    w, g = _mock_world()
+    ev = _FakeEvent("military_buildup", 1, None, {})
+    on_military_buildup(ev, w)
+
+    g.upsert_relationship.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# on_energy_crisis
+# ---------------------------------------------------------------------------
+
+
+def test_energy_crisis_attenuates_supplies():
+    w, g = _mock_world()
+    ev = _FakeEvent("energy_crisis", 1, 2, {})
+    on_energy_crisis(ev, w)
+
+    g.attenuate_relationship.assert_any_call(1, 2, "SUPPLIES", factor=0.4, tick=1.0)
+
+
+def test_energy_crisis_attenuates_trades_with():
+    w, g = _mock_world()
+    ev = _FakeEvent("energy_crisis", 1, 2, {})
+    on_energy_crisis(ev, w)
+
+    g.attenuate_relationship.assert_any_call(1, 2, "TRADES_WITH", factor=0.85, tick=1.0)
+
+
+def test_energy_crisis_missing_target_noop():
+    w, g = _mock_world()
+    ev = _FakeEvent("energy_crisis", 1, None, {})
+    on_energy_crisis(ev, w)
+
+    g.attenuate_relationship.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# on_protest
+# ---------------------------------------------------------------------------
+
+
+def test_protest_attenuates_target_influences_over_source():
+    w, g = _mock_world()
+    # target (2) has INFLUENCES over source (1); protests weaken that hold
+    ev = _FakeEvent("protest", 1, 2, {})
+    on_protest(ev, w)
+
+    # direction is reversed: target→source
+    g.attenuate_relationship.assert_called_once_with(
+        2, 1, "INFLUENCES", factor=0.8, tick=1.0
+    )
+
+
+def test_protest_no_target_noop():
+    w, g = _mock_world()
+    ev = _FakeEvent("protest", 1, None, {})
+    on_protest(ev, w)
+
+    g.attenuate_relationship.assert_not_called()
+
+
+def test_protest_no_source_noop():
+    w, g = _mock_world()
+    ev = _FakeEvent("protest", None, 2, {})
+    on_protest(ev, w)
+
+    g.attenuate_relationship.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# on_pandemic
+# ---------------------------------------------------------------------------
+
+
+def test_pandemic_attenuates_trade_and_supplies():
+    w, g = _mock_world()
+    ev = _FakeEvent("pandemic", 1, 2, {"severity": "extreme"})
+    on_pandemic(ev, w)
+
+    # factor = 1.0 - 1.0 * 0.3 = 0.7
+    g.attenuate_relationship.assert_any_call(
+        1, 2, "TRADES_WITH", factor=pytest.approx(0.7), tick=1.0
+    )
+    g.attenuate_relationship.assert_any_call(
+        1, 2, "SUPPLIES", factor=pytest.approx(0.7), tick=1.0
+    )
+
+
+def test_pandemic_mild_severity_factor():
+    w, g = _mock_world()
+    ev = _FakeEvent("pandemic", 1, 2, {"severity": "mild"})
+    on_pandemic(ev, w)
+
+    # factor = 1.0 - 0.2 * 0.3 = 0.94
+    g.attenuate_relationship.assert_any_call(
+        1, 2, "TRADES_WITH", factor=pytest.approx(0.94), tick=1.0
+    )
+
+
+def test_pandemic_missing_target_noop():
+    w, g = _mock_world()
+    ev = _FakeEvent("pandemic", 1, None, {})
+    on_pandemic(ev, w)
+
+    g.attenuate_relationship.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# on_natural_disaster
+# ---------------------------------------------------------------------------
+
+
+def test_natural_disaster_attenuates_supplies():
+    w, g = _mock_world()
+    ev = _FakeEvent("natural_disaster", 1, 2, {})
+    on_natural_disaster(ev, w)
+
+    g.attenuate_relationship.assert_called_once_with(
+        1, 2, "SUPPLIES", factor=0.5, tick=1.0
+    )
+
+
+def test_natural_disaster_bumps_cultural_ties():
+    w, g = _mock_world()
+    ev = _FakeEvent("natural_disaster", 1, 2, {})
+    on_natural_disaster(ev, w)
+
+    calls = [c for c in g.upsert_relationship.call_args_list
+             if c[0][:3] == (1, 2, "CULTURAL_TIES")]
+    assert len(calls) == 1
+    assert calls[0][1]["strength_delta"] == pytest.approx(0.1)
+
+
+def test_natural_disaster_missing_target_noop():
+    w, g = _mock_world()
+    ev = _FakeEvent("natural_disaster", 1, None, {})
+    on_natural_disaster(ev, w)
+
+    g.attenuate_relationship.assert_not_called()
+    g.upsert_relationship.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# on_infrastructure_investment
+# ---------------------------------------------------------------------------
+
+
+def test_infrastructure_investment_strengthens_supplies():
+    w, g = _mock_world()
+    ev = _FakeEvent("infrastructure_investment", 1, 2, {"severity": "moderate"})
+    on_infrastructure_investment(ev, w)
+
+    calls = [c for c in g.upsert_relationship.call_args_list
+             if c[0][:3] == (1, 2, "SUPPLIES")]
+    assert len(calls) == 1
+    assert calls[0][1]["strength_delta"] == pytest.approx(0.5 * 0.4)
+
+
+def test_infrastructure_investment_strengthens_trades_with():
+    w, g = _mock_world()
+    ev = _FakeEvent("infrastructure_investment", 1, 2, {"severity": "moderate"})
+    on_infrastructure_investment(ev, w)
+
+    calls = [c for c in g.upsert_relationship.call_args_list
+             if c[0][:3] == (1, 2, "TRADES_WITH")]
+    assert len(calls) == 1
+    assert calls[0][1]["strength_delta"] == pytest.approx(0.5 * 0.4 * 0.6)
+
+
+def test_infrastructure_investment_missing_target_noop():
+    w, g = _mock_world()
+    ev = _FakeEvent("infrastructure_investment", 1, None, {})
+    on_infrastructure_investment(ev, w)
+
+    g.upsert_relationship.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# on_rate_cut
+# ---------------------------------------------------------------------------
+
+
+def test_rate_cut_strengthens_trades_with():
+    w, g = _mock_world()
+    ev = _FakeEvent("rate_cut", 1, 2, {})
+    on_rate_cut(ev, w)
+
+    g.upsert_relationship.assert_called_once()
+    args, kwargs = g.upsert_relationship.call_args
+    assert args[:3] == (1, 2, "TRADES_WITH")
+    assert kwargs["strength_delta"] == pytest.approx(0.05)
+
+
+def test_rate_cut_missing_target_noop():
+    w, g = _mock_world()
+    ev = _FakeEvent("rate_cut", 1, None, {})
+    on_rate_cut(ev, w)
+
+    g.upsert_relationship.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# on_rate_hike
+# ---------------------------------------------------------------------------
+
+
+def test_rate_hike_attenuates_trades_with():
+    w, g = _mock_world()
+    ev = _FakeEvent("rate_hike", 1, 2, {})
+    on_rate_hike(ev, w)
+
+    g.attenuate_relationship.assert_called_once_with(
+        1, 2, "TRADES_WITH", factor=0.95, tick=1.0
+    )
+
+
+def test_rate_hike_missing_target_noop():
+    w, g = _mock_world()
+    ev = _FakeEvent("rate_hike", 1, None, {})
+    on_rate_hike(ev, w)
+
+    g.attenuate_relationship.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# on_social_media_trend
+# ---------------------------------------------------------------------------
+
+
+def test_social_media_trend_bumps_cultural_ties():
+    w, g = _mock_world()
+    ev = _FakeEvent("social_media_trend", 1, 2, {})
+    on_social_media_trend(ev, w)
+
+    calls = [c for c in g.upsert_relationship.call_args_list
+             if c[0][:3] == (1, 2, "CULTURAL_TIES")]
+    assert len(calls) == 1
+    assert calls[0][1]["strength_delta"] == pytest.approx(0.1)
+
+
+def test_social_media_trend_bumps_influences():
+    w, g = _mock_world()
+    ev = _FakeEvent("social_media_trend", 1, 2, {})
+    on_social_media_trend(ev, w)
+
+    calls = [c for c in g.upsert_relationship.call_args_list
+             if c[0][:3] == (1, 2, "INFLUENCES")]
+    assert len(calls) == 1
+    assert calls[0][1]["strength_delta"] == pytest.approx(0.1)
+
+
+def test_social_media_trend_missing_target_noop():
+    w, g = _mock_world()
+    ev = _FakeEvent("social_media_trend", 1, None, {})
+    on_social_media_trend(ev, w)
+
+    g.upsert_relationship.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# on_trade_policy_change
+# ---------------------------------------------------------------------------
+
+
+def test_trade_policy_change_attenuates_trades_with():
+    w, g = _mock_world()
+    ev = _FakeEvent("trade_policy_change", 1, 2, {})
+    on_trade_policy_change(ev, w)
+
+    g.attenuate_relationship.assert_called_once_with(
+        1, 2, "TRADES_WITH", factor=0.9, tick=1.0
+    )
+
+
+def test_trade_policy_change_missing_target_noop():
+    w, g = _mock_world()
+    ev = _FakeEvent("trade_policy_change", 1, None, {})
+    on_trade_policy_change(ev, w)
+
+    g.attenuate_relationship.assert_not_called()

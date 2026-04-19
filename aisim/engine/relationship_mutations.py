@@ -198,17 +198,187 @@ def on_trade_deal_signed(event: "SimEvent", world: "World") -> None:
     )
 
 
+def on_regime_change(event: "SimEvent", world: "World") -> None:
+    """Regime change — soft power wanes; alliance reliability drops.
+
+    Attenuates INFLUENCES by 50% and ALLIED_WITH by 40% on the src→target pair.
+    Existing alliance obligations become uncertain; foreign influence weakens.
+    """
+    if event.source is None:
+        return
+    src = event.source
+    if event.target is not None:
+        world.graph.attenuate_relationship(
+            src, event.target, "INFLUENCES", factor=0.5, tick=event.time,
+        )
+        world.graph.attenuate_relationship(
+            src, event.target, "ALLIED_WITH", factor=0.6, tick=event.time,
+        )
+
+
+def on_cultural_exchange_program(event: "SimEvent", world: "World") -> None:
+    """Cultural exchange — strengthens CULTURAL_TIES both ways; small INFLUENCES bump."""
+    if event.source is None or event.target is None:
+        return
+    d = _severity(event) * 0.4
+    world.graph.upsert_relationship(
+        event.source, event.target, "CULTURAL_TIES",
+        strength_delta=d, tick=event.time,
+    )
+    world.graph.upsert_relationship(
+        event.source, event.target, "INFLUENCES",
+        strength_delta=d * 0.5, tick=event.time,
+    )
+
+
+def on_military_buildup(event: "SimEvent", world: "World") -> None:
+    """Military buildup — increases RIVALS tension toward the flagged rival."""
+    if event.source is None or event.target is None:
+        return
+    world.graph.upsert_relationship(
+        event.source, event.target, "RIVALS",
+        strength_delta=_severity(event) * 0.3, tick=event.time,
+    )
+
+
+def on_energy_crisis(event: "SimEvent", world: "World") -> None:
+    """Energy crisis — attenuates SUPPLIES reliability and TRADES_WITH slightly.
+
+    Source is the supplier hit by the crisis; target is the dependent entity.
+    """
+    if event.source is None or event.target is None:
+        return
+    world.graph.attenuate_relationship(
+        event.source, event.target, "SUPPLIES", factor=0.4, tick=event.time,
+    )
+    world.graph.attenuate_relationship(
+        event.source, event.target, "TRADES_WITH", factor=0.85, tick=event.time,
+    )
+
+
+def on_protest(event: "SimEvent", world: "World") -> None:
+    """Protest/domestic unrest — undermines foreign INFLUENCES over the source nation.
+
+    When external actors see internal unrest their leverage over the country weakens.
+    """
+    if event.source is None:
+        return
+    if event.target is not None:
+        world.graph.attenuate_relationship(
+            event.target, event.source, "INFLUENCES", factor=0.8, tick=event.time,
+        )
+
+
+def on_pandemic(event: "SimEvent", world: "World") -> None:
+    """Pandemic — borders close, supply chains break; attenuates SUPPLIES + TRADES_WITH.
+
+    Factor scales with severity: extreme → 70% reduction.
+    """
+    if event.source is None or event.target is None:
+        return
+    factor = 1.0 - _severity(event) * 0.3
+    world.graph.attenuate_relationship(
+        event.source, event.target, "TRADES_WITH", factor=factor, tick=event.time,
+    )
+    world.graph.attenuate_relationship(
+        event.source, event.target, "SUPPLIES", factor=factor, tick=event.time,
+    )
+
+
+def on_natural_disaster(event: "SimEvent", world: "World") -> None:
+    """Natural disaster — short-term SUPPLIES disruption, longer-term empathy bump on CULTURAL_TIES."""
+    if event.source is None or event.target is None:
+        return
+    world.graph.attenuate_relationship(
+        event.source, event.target, "SUPPLIES", factor=0.5, tick=event.time,
+    )
+    world.graph.upsert_relationship(
+        event.source, event.target, "CULTURAL_TIES",
+        strength_delta=0.1, tick=event.time,
+    )
+
+
+def on_infrastructure_investment(event: "SimEvent", world: "World") -> None:
+    """Infrastructure investment — new pipelines/routes strengthen SUPPLIES and TRADES_WITH."""
+    if event.source is None or event.target is None:
+        return
+    d = _severity(event) * 0.4
+    world.graph.upsert_relationship(
+        event.source, event.target, "SUPPLIES",
+        strength_delta=d, tick=event.time,
+    )
+    world.graph.upsert_relationship(
+        event.source, event.target, "TRADES_WITH",
+        strength_delta=d * 0.6, tick=event.time,
+    )
+
+
+def on_rate_cut(event: "SimEvent", world: "World") -> None:
+    """Rate cut — cheaper money stimulates cross-border trade; small TRADES_WITH boost."""
+    if event.source is None or event.target is None:
+        return
+    world.graph.upsert_relationship(
+        event.source, event.target, "TRADES_WITH",
+        strength_delta=0.05, tick=event.time,
+    )
+
+
+def on_rate_hike(event: "SimEvent", world: "World") -> None:
+    """Rate hike — tighter money dampens cross-border trade; mild TRADES_WITH attenuation."""
+    if event.source is None or event.target is None:
+        return
+    world.graph.attenuate_relationship(
+        event.source, event.target, "TRADES_WITH", factor=0.95, tick=event.time,
+    )
+
+
+def on_social_media_trend(event: "SimEvent", world: "World") -> None:
+    """Viral social-media trend — boosts soft-power INFLUENCES and CULTURAL_TIES."""
+    if event.source is None or event.target is None:
+        return
+    world.graph.upsert_relationship(
+        event.source, event.target, "CULTURAL_TIES",
+        strength_delta=0.1, tick=event.time,
+    )
+    world.graph.upsert_relationship(
+        event.source, event.target, "INFLUENCES",
+        strength_delta=0.1, tick=event.time,
+    )
+
+
+def on_trade_policy_change(event: "SimEvent", world: "World") -> None:
+    """Trade policy change (tariffs/restrictions) — mild TRADES_WITH attenuation."""
+    if event.source is None or event.target is None:
+        return
+    world.graph.attenuate_relationship(
+        event.source, event.target, "TRADES_WITH", factor=0.9, tick=event.time,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Registry and dispatcher
 # ---------------------------------------------------------------------------
 
 RELATIONSHIP_MUTATION_HANDLERS: dict[str, Callable] = {
-    "sanction_imposed":  on_sanction_imposed,
-    "sanctions_lifted":  on_sanctions_lifted,
-    "war_declared":      on_war_declared,
-    "ceasefire":         on_ceasefire,
-    "alliance_formed":   on_alliance_formed,
-    "trade_deal_signed": on_trade_deal_signed,
+    "sanction_imposed":           on_sanction_imposed,
+    "sanctions_lifted":           on_sanctions_lifted,
+    "war_declared":               on_war_declared,
+    "ceasefire":                  on_ceasefire,
+    "alliance_formed":            on_alliance_formed,
+    "trade_deal_signed":          on_trade_deal_signed,
+    # --- new handlers ---
+    "regime_change":              on_regime_change,
+    "cultural_exchange_program":  on_cultural_exchange_program,
+    "military_buildup":           on_military_buildup,
+    "energy_crisis":              on_energy_crisis,
+    "protest":                    on_protest,
+    "pandemic":                   on_pandemic,
+    "natural_disaster":           on_natural_disaster,
+    "infrastructure_investment":  on_infrastructure_investment,
+    "rate_cut":                   on_rate_cut,
+    "rate_hike":                  on_rate_hike,
+    "social_media_trend":         on_social_media_trend,
+    "trade_policy_change":        on_trade_policy_change,
 }
 
 
