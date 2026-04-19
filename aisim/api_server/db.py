@@ -48,11 +48,12 @@ CREATE TABLE IF NOT EXISTS api_audit_log (
 );
 
 CREATE TABLE IF NOT EXISTS session_events (
-    event_id   VARCHAR PRIMARY KEY,
+    event_id   VARCHAR NOT NULL,
     session_id VARCHAR NOT NULL,
     tick       INTEGER NOT NULL,
     event_type VARCHAR NOT NULL,
-    payload_json VARCHAR
+    payload_json VARCHAR,
+    PRIMARY KEY (session_id, event_id)
 );
 """
 
