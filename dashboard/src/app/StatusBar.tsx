@@ -3,10 +3,23 @@ import { useCalibrationStatus } from '@/api/queries/useCalibration';
 import { useSession } from '@/api/queries/useSession';
 import { useJob } from '@/api/queries/useJob';
 import { useSessionJobStore } from '@/state/sessionJobStore';
+import { useStepSession } from '@/api/queries/mutations/useStepSession';
+import { useHighlightStore } from '@/state/highlightStore';
 
 export function StatusBar() {
-  const { sessionId } = useParams<{ sessionId?: string }>();
+  const { sessionId, branchId } = useParams<{ sessionId?: string; branchId?: string }>();
   const navigate = useNavigate();
+  const step = useStepSession(sessionId);
+  const highlight = useHighlightStore(s => s.highlight);
+
+  const doStep = async (n: number) => {
+    if (!sessionId) return;
+    const result = await step.mutateAsync({ ticks: n });
+    const eids = result.new_affects.map(a => String(a.entity_eid));
+    if (eids.length) highlight(eids, 3000);
+    const b = branchId ?? 'main';
+    navigate(`/s/${sessionId}/b/${b}/t/${result.to_tick}`, { replace: true });
+  };
   const { data: cal } = useCalibrationStatus();
   const { data: session } = useSession(sessionId);
   const jobId = useSessionJobStore(s => s.getJobForSession(sessionId));
@@ -36,6 +49,26 @@ export function StatusBar() {
               {Math.round(job.progress * 100)}%
             </span>
           )}
+          <div style={{ display: 'flex', gap: 4 }}>
+            <button
+              type="button"
+              onClick={() => doStep(1)}
+              disabled={step.isPending}
+              style={stepBtn}
+              title="Advance 1 tick"
+            >
+              {step.isPending ? '…' : '▶ Step'}
+            </button>
+            <button
+              type="button"
+              onClick={() => doStep(10)}
+              disabled={step.isPending}
+              style={stepBtn}
+              title="Advance 10 ticks"
+            >
+              ▶▶ +10
+            </button>
+          </div>
           {cal && (
             <button
               type="button"
@@ -52,6 +85,13 @@ export function StatusBar() {
     </footer>
   );
 }
+
+const stepBtn: React.CSSProperties = {
+  background: 'var(--text-accent)', color: 'var(--bg-app)',
+  border: 0, padding: '3px 10px', borderRadius: 3,
+  cursor: 'pointer', fontSize: 11, fontWeight: 600,
+  fontFamily: 'var(--font-mono)',
+};
 
 const ghostBtn: React.CSSProperties = {
   background: 'transparent', border: '1px solid var(--border-subtle)',
