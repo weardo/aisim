@@ -29,11 +29,14 @@ export function TimelineView(_: ViewProps) {
   };
 
   const onEvents = {
-    click: (p: { seriesName?: string; data?: [number, number]; name?: string }) => {
+    click: (p: { seriesName?: string; data?: { value?: [number, number]; event_id?: string }; name?: string }) => {
       if (p.seriesName !== 'events') return;
-      const clickedTick = p.data?.[0];
+      const clickedTick = p.data?.value?.[0];
       if (clickedTick === undefined) return;
-      const match = (events ?? []).find(e => e.tick === clickedTick);
+      const eventId = p.data?.event_id;
+      const match = eventId
+        ? (events ?? []).find(e => e.event_id === eventId)
+        : (events ?? []).find(e => e.tick === clickedTick);
       if (!match) return;
       const b = branchId ?? 'main';
       navigate(`/s/${sessionId}/b/${b}/t/${clickedTick}?event=${match.event_id}`, { replace: true });
@@ -42,6 +45,25 @@ export function TimelineView(_: ViewProps) {
 
   return (
     <div style={{ padding: 8, height: '100%', display: 'flex', flexDirection: 'column' }}>
+      {events && events.length > 0 && (
+        <div style={{
+          display: 'flex', gap: 12, padding: '4px 8px',
+          fontSize: 11, color: 'var(--text-secondary)', flexWrap: 'wrap',
+          borderBottom: '1px solid var(--border-subtle)',
+        }}>
+          <span style={{ fontFamily: 'var(--font-mono)' }}>{events.length} events</span>
+          {Object.entries(
+            events.reduce<Record<string, number>>((acc, e) => {
+              acc[e.event_type] = (acc[e.event_type] || 0) + 1;
+              return acc;
+            }, {})
+          ).slice(0, 8).map(([type, n]) => (
+            <span key={type}>
+              <span style={{ color: 'var(--text-accent)' }}>●</span> {type}: {n}
+            </span>
+          ))}
+        </div>
+      )}
       <div style={{ flex: 1 }}>
         <ReactECharts option={option} onEvents={onEvents} style={{ height: '100%', width: '100%' }} />
       </div>
