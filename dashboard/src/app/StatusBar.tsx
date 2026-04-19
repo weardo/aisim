@@ -7,7 +7,7 @@ import { useStepSession } from '@/api/queries/mutations/useStepSession';
 import { useHighlightStore } from '@/state/highlightStore';
 
 export function StatusBar() {
-  const { sessionId, branchId } = useParams<{ sessionId?: string; branchId?: string }>();
+  const { sessionId, branchId, tick } = useParams<{ sessionId?: string; branchId?: string; tick?: string }>();
   const navigate = useNavigate();
   const step = useStepSession(sessionId);
   const highlight = useHighlightStore(s => s.highlight);
@@ -15,8 +15,14 @@ export function StatusBar() {
   const doStep = async (n: number) => {
     if (!sessionId) return;
     const result = await step.mutateAsync({ ticks: n });
-    const eids = result.new_affects.map(a => String(a.entity_eid));
-    if (eids.length) highlight(eids, 3000);
+    // Collect affected entity IDs from new_affects and from event source fields
+    const affectedEids = new Set<string>();
+    for (const a of result.new_affects) affectedEids.add(String(a.entity_eid));
+    for (const e of result.events) {
+      const eid = (e as unknown as { source?: number }).source;
+      if (eid != null) affectedEids.add(String(eid));
+    }
+    if (affectedEids.size) highlight([...affectedEids], 3000);
     const b = branchId ?? 'main';
     navigate(`/s/${sessionId}/b/${b}/t/${result.to_tick}`, { replace: true });
   };
@@ -44,12 +50,17 @@ export function StatusBar() {
             {' · '}
             {session.scenario}
           </span>
+          {tick !== undefined && (
+            <span style={{ color: 'var(--text-accent)', fontWeight: 700, letterSpacing: '0.05em' }}>
+              t{tick}
+            </span>
+          )}
           {job?.status === 'running' && (
             <span style={{ color: 'var(--text-accent)' }}>
               {Math.round(job.progress * 100)}%
             </span>
           )}
-          <div style={{ display: 'flex', gap: 4 }}>
+          <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
             <button
               type="button"
               onClick={() => doStep(1)}
@@ -68,6 +79,9 @@ export function StatusBar() {
             >
               ▶▶ +10
             </button>
+            {step.isPending && (
+              <span style={{ color: 'var(--text-accent)', marginLeft: 4 }}>stepping…</span>
+            )}
           </div>
           {cal && (
             <button

@@ -16,12 +16,11 @@ export function useStepSession(sessionId: string | undefined) {
   return useMutation({
     mutationFn: (input: StepInput) =>
       api.post<StepOutput>(`/session/${sessionId}/step?ticks=${input.ticks ?? 1}`),
-    onSuccess: (result) => {
-      // Invalidate queries that depend on tick state
-      qc.invalidateQueries({ queryKey: ['session', sessionId, 'events'] });
-      qc.invalidateQueries({ queryKey: ['session', sessionId, 'tick', result.to_tick] });
-      qc.invalidateQueries({ queryKey: ['session', sessionId, 'tick', result.from_tick] });
-      qc.invalidateQueries({ queryKey: ['session', sessionId, 'branches'] });
+    onSuccess: () => {
+      // Broad prefix invalidation — clears all tick snapshots, events, branches, and
+      // entity history for this session so every panel re-fetches fresh data.
+      qc.invalidateQueries({ queryKey: ['session', sessionId] });
+      qc.invalidateQueries({ queryKey: ['calibration'] });
     },
   });
 }
