@@ -67,6 +67,41 @@ CREATE INDEX IF NOT EXISTS idx_events_session_tick ON session_events(session_id,
 _lock = threading.Lock()
 
 
+def db_execute(
+    conn: duckdb.DuckDBPyConnection,
+    sql: str,
+    params: list | None = None,
+) -> list:
+    """Thread-safe helper: open a per-call cursor, execute, return fetchall().
+
+    Each call opens a fresh cursor so concurrent threads never share active
+    query state on the same connection handle.  The cursor is always closed in
+    the finally block even if the execute raises.
+    """
+    cur = conn.cursor()
+    try:
+        if params is not None:
+            return cur.execute(sql, params).fetchall()
+        return cur.execute(sql).fetchall()
+    finally:
+        cur.close()
+
+
+def db_execute_one(
+    conn: duckdb.DuckDBPyConnection,
+    sql: str,
+    params: list | None = None,
+):
+    """Like db_execute but returns fetchone() (a single row or None)."""
+    cur = conn.cursor()
+    try:
+        if params is not None:
+            return cur.execute(sql, params).fetchone()
+        return cur.execute(sql).fetchone()
+    finally:
+        cur.close()
+
+
 def open_connection(db_path: str) -> duckdb.DuckDBPyConnection:
     """Open (or create) a DuckDB file at db_path. Directory is created
     if absent."""

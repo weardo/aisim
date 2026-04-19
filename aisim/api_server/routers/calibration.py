@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query, Request
 
+from aisim.api_server.db import db_execute
+
 router = APIRouter()
 
 
@@ -9,14 +11,15 @@ router = APIRouter()
 def list_signatures(request: Request, min_samples: int = Query(5, ge=0)):
     duck = request.app.state.db
     try:
-        rows = duck.execute(
+        rows = db_execute(
+            duck,
             "SELECT path_signature, confirmed, missed, "
             "CAST(confirmed AS DOUBLE) / NULLIF(confirmed + missed, 0) AS accuracy "
             "FROM path_signature_counts "
             "WHERE confirmed + missed >= ? "
             "ORDER BY accuracy DESC NULLS LAST",
             [min_samples],
-        ).fetchall()
+        )
     except Exception as exc:
         return {"signatures": [], "error": str(exc)}
     return {

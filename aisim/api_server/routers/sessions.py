@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from aisim.api_server.db import db_execute
 from aisim.api_server.errors import SessionNotFoundError
 from aisim.api_server.schemas import CreateSessionRequest
 
@@ -75,13 +76,14 @@ def get_events_range(
             detail="to_tick must be >= from_tick",
         )
     duck = request.app.state.db
-    rows = duck.execute(
+    rows = db_execute(
+        duck,
         "SELECT tick, event_id, event_type, payload_json "
         "FROM session_events "
         "WHERE session_id = ? AND tick BETWEEN ? AND ? "
         "ORDER BY tick, event_id",
         [session_id, from_tick, to_tick],
-    ).fetchall()
+    )
     return {
         "events": [
             {

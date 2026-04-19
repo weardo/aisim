@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query, Request
 
+from aisim.api_server.db import db_execute, db_execute_one
 
 router = APIRouter()
 
@@ -32,7 +33,7 @@ def audit_log(
         sql += " WHERE " + " AND ".join(where)
     sql += " ORDER BY timestamp DESC LIMIT ? OFFSET ?"
     params.extend([limit, offset])
-    rows = duck.execute(sql, params).fetchall()
+    rows = db_execute(duck, sql, params)
     return {"rows": [
         {"audit_id": r[0],
          "timestamp": r[1].isoformat() + "Z" if r[1] else None,
@@ -49,12 +50,13 @@ def audit_log(
 def audit_row(audit_id: str, request: Request):
     from fastapi.responses import JSONResponse
     duck = request.app.state.db
-    row = duck.execute(
+    row = db_execute_one(
+        duck,
         "SELECT audit_id, timestamp, session_id, job_id, http_method, path, "
         "status_code, duration_ms, client_addr, request_summary, "
         "response_summary FROM api_audit_log WHERE audit_id = ?",
         [audit_id],
-    ).fetchone()
+    )
     if row is None:
         return JSONResponse(
             status_code=404,
@@ -80,20 +82,23 @@ def audit_summary(request: Request, since: str | None = Query(default=None)):
     if since:
         where = "WHERE timestamp >= ?"
         params.append(since)
-    total = duck.execute(
-        f"SELECT COUNT(*) FROM api_audit_log {where}", params,
-    ).fetchone()[0]
+    total = db_execute_one(
+        duck,
+        f"SELECT COUNT(*) FROM api_audit_log {where}",
+        params if params else None,
+    )[0]
     errors_sql = (
         f"SELECT COUNT(*) FROM api_audit_log "
         f"{'WHERE' if not where else where + ' AND'} status_code >= 400"
     )
-    errors = duck.execute(errors_sql, params).fetchone()[0]
-    by_ep = duck.execute(
+    errors = db_execute_one(duck, errors_sql, params if params else None)[0]
+    by_ep = db_execute(
+        duck,
         f"SELECT path, COUNT(*), AVG(duration_ms) "
         f"FROM api_audit_log {where} GROUP BY path "
         f"ORDER BY COUNT(*) DESC LIMIT 20",
-        params,
-    ).fetchall()
+        params if params else None,
+    )
     return {
         "total_requests": int(total),
         "error_count": int(errors),

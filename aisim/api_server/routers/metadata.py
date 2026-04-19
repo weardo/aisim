@@ -4,6 +4,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, Request
 
+from aisim.api_server.db import db_execute, db_execute_one
+
 
 router = APIRouter()
 
@@ -53,9 +55,10 @@ def calibration_status(request: Request):
 
     def _count(table: str, col: str = "confirmed") -> int:
         try:
-            row = duck.execute(
-                f"SELECT COALESCE(SUM({col}), 0) FROM {table}"
-            ).fetchone()
+            row = db_execute_one(
+                duck,
+                f"SELECT COALESCE(SUM({col}), 0) FROM {table}",
+            )
             return int(row[0]) if row else 0
         except Exception:
             return 0
@@ -64,13 +67,14 @@ def calibration_status(request: Request):
     total_missed = _count("path_signature_counts", "missed")
 
     try:
-        top = duck.execute(
+        top = db_execute(
+            duck,
             "SELECT path_signature, confirmed, missed, "
             "CAST(confirmed AS DOUBLE) / NULLIF(confirmed + missed, 0) AS acc "
             "FROM path_signature_counts "
             "WHERE confirmed + missed >= 10 "
-            "ORDER BY acc DESC NULLS LAST LIMIT 10"
-        ).fetchall()
+            "ORDER BY acc DESC NULLS LAST LIMIT 10",
+        )
         top_list = [
             {"path_signature": r[0], "confirmed": int(r[1]),
              "missed": int(r[2]), "accuracy": r[3]}
@@ -80,9 +84,10 @@ def calibration_status(request: Request):
         top_list = []
 
     try:
-        counter_rows = duck.execute(
-            "SELECT COUNT(*) FROM match_counters"
-        ).fetchone()[0]
+        counter_rows = db_execute_one(
+            duck,
+            "SELECT COUNT(*) FROM match_counters",
+        )[0]
     except Exception:
         counter_rows = 0
 

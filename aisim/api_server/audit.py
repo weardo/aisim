@@ -10,6 +10,8 @@ from typing import Awaitable, Callable
 
 import duckdb
 from starlette.middleware.base import BaseHTTPMiddleware
+
+from aisim.api_server.db import db_execute, db_execute_one
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -74,7 +76,8 @@ class AuditQueue:
             return 0
         with self._lock:
             for r in rows:
-                self._conn.execute(
+                db_execute(
+                    self._conn,
                     "INSERT INTO api_audit_log "
                     "(audit_id, timestamp, session_id, job_id, http_method, "
                     "path, status_code, duration_ms, client_addr, "
@@ -151,10 +154,11 @@ def vacuum_old(
 ) -> int:
     """Drop audit rows older than retention_days. Returns count deleted."""
     cutoff = datetime.utcnow() - timedelta(days=retention_days)
-    before = conn.execute("SELECT COUNT(*) FROM api_audit_log").fetchone()[0]
-    conn.execute(
+    before = db_execute_one(conn, "SELECT COUNT(*) FROM api_audit_log")[0]
+    db_execute(
+        conn,
         "DELETE FROM api_audit_log WHERE timestamp < ?",
         [cutoff],
     )
-    after = conn.execute("SELECT COUNT(*) FROM api_audit_log").fetchone()[0]
+    after = db_execute_one(conn, "SELECT COUNT(*) FROM api_audit_log")[0]
     return int(before) - int(after)

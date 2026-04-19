@@ -5,6 +5,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from aisim.api_server.db import db_execute_one
 from aisim.api_server.errors import SessionNotFoundError
 from aisim.api_server.locks import get_session_lock
 
@@ -116,11 +117,12 @@ async def get_cascade(
     # cascade DAG structure is time-invariant so filtering by tick is not applied.
 
     # Verify the event exists in the DuckDB event log (cheap, no world access).
-    row = duck.execute(
+    row = db_execute_one(
+        duck,
         "SELECT event_id, event_type, tick FROM session_events "
         "WHERE session_id = ? AND event_id = ?",
         [session_id, event_id],
-    ).fetchone()
+    )
     if row is None:
         raise HTTPException(status_code=404, detail="event not found")
 

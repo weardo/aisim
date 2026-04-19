@@ -10,6 +10,8 @@ from typing import Any, Callable, Literal
 
 import duckdb
 
+from aisim.api_server.db import db_execute, db_execute_one
+
 
 JobStatus = Literal["pending", "running", "done", "failed", "cancelled", "cancelling"]
 
@@ -67,6 +69,21 @@ class JobRegistry:
         self._cancel_flags: dict[str, bool] = {}
         self._reset_in_flight_on_startup()
 
+    # ------------------------------------------------------------------
+    # Thread-safe DB helpers — each call opens a fresh cursor so that
+    # concurrent threads never share active query state on the shared
+    # connection handle (DuckDB's Python client is not thread-safe on a
+    # single shared connection).
+    # ------------------------------------------------------------------
+
+    def _execute(self, sql: str, params: list | None = None) -> list:
+        """Execute *sql* and return fetchall(). Always uses a fresh cursor."""
+        return db_execute(self._conn, sql, params)
+
+    def _execute_one(self, sql: str, params: list | None = None):
+        """Execute *sql* and return fetchone() (a single row or None)."""
+        return db_execute_one(self._conn, sql, params)
+
     def _reset_in_flight_on_startup(self) -> None:
         """§7.1 — any row left in 'pending'/'running' is crash-inconsistent."""
         restart_err = json.dumps({
@@ -74,7 +91,7 @@ class JobRegistry:
             "message": "Job was in flight when the server restarted",
             "details": {},
         })
-        self._conn.execute(
+        self._execute(
             "UPDATE jobs SET status = 'failed', error_json = ?, "
             "completed_at = NOW() "
             "WHERE status IN ('pending', 'running')",
@@ -93,7 +110,7 @@ class JobRegistry:
         job_id = uuid.uuid4().hex
         now = datetime.utcnow()
         with self._lock:
-            self._conn.execute(
+            self._execute(
                 "INSERT INTO jobs (job_id, session_id, status, submitted_at, "
                 "endpoint, request_json) "
                 "VALUES (?, ?, 'pending', ?, ?, ?)",
@@ -113,7 +130,7 @@ class JobRegistry:
                 self._cancel_flags.pop(job_id, None)
                 return
             started = datetime.utcnow()
-            self._conn.execute(
+            self._execute(
                 "UPDATE jobs SET status = 'running', started_at = ? "
                 "WHERE job_id = ?",
                 [started, job_id],
@@ -128,7 +145,7 @@ class JobRegistry:
                 "details": {},
             }
             with self._lock:
-                self._conn.execute(
+                self._execute(
                     "UPDATE jobs SET status = 'failed', error_json = ?, "
                     "completed_at = ? WHERE job_id = ?",
                     [json.dumps(error), completed, job_id],
@@ -143,13 +160,13 @@ class JobRegistry:
         with self._lock:
             # If cancel was requested while running, honour it now
             if self._cancel_flags.get(job_id):
-                self._conn.execute(
+                self._execute(
                     "UPDATE jobs SET status = 'cancelled', completed_at = ? "
                     "WHERE job_id = ?",
                     [completed, job_id],
                 )
             else:
-                self._conn.execute(
+                self._execute(
                     "UPDATE jobs SET status = 'done', result_json = ?, "
                     "completed_at = ? WHERE job_id = ?",
                     [_json_or_none(result), completed, job_id],
@@ -161,12 +178,12 @@ class JobRegistry:
 
     def get(self, job_id: str) -> Job | None:
         with self._lock:
-            row = self._conn.execute(
+            row = self._execute_one(
                 "SELECT job_id, session_id, status, endpoint, submitted_at, "
                 "started_at, completed_at, progress, result_json, error_json "
                 "FROM jobs WHERE job_id = ?",
                 [job_id],
-            ).fetchone()
+            )
         if row is None:
             return None
         return Job(
@@ -198,9 +215,9 @@ class JobRegistry:
         The _run_job wrapper checks this flag after fn() returns.
         """
         with self._lock:
-            row = self._conn.execute(
+            row = self._execute_one(
                 "SELECT status FROM jobs WHERE job_id = ?", [job_id]
-            ).fetchone()
+            )
             if row is None:
                 raise KeyError(job_id)
             status = row[0]
@@ -213,7 +230,7 @@ class JobRegistry:
             if cancelled_future:
                 # Either future hadn't started yet, or there was no future tracked.
                 self._cancel_flags[job_id] = True
-                self._conn.execute(
+                self._execute(
                     "UPDATE jobs SET status = 'cancelled', completed_at = ? "
                     "WHERE job_id = ?",
                     [now, job_id],
@@ -224,7 +241,7 @@ class JobRegistry:
             else:
                 # Job is already running — set cooperative flag; _run_job checks it
                 self._cancel_flags[job_id] = True
-                self._conn.execute(
+                self._execute(
                     "UPDATE jobs SET status = 'cancelling' WHERE job_id = ?",
                     [job_id],
                 )
@@ -232,7 +249,7 @@ class JobRegistry:
 
     def gc(self) -> int:
         with self._lock:
-            self._conn.execute(
+            self._execute(
                 "DELETE FROM jobs "
                 "WHERE completed_at IS NOT NULL "
                 "AND completed_at < NOW() - INTERVAL (ttl_seconds) SECOND"

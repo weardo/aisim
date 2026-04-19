@@ -9,6 +9,8 @@ from typing import Any
 
 import duckdb
 
+from aisim.api_server.db import db_execute, db_execute_one
+
 
 @dataclass
 class Session:
@@ -75,7 +77,8 @@ class SessionStore:
         os.makedirs(branch_root, exist_ok=True)
         scenario = os.path.splitext(os.path.basename(scenario_path))[0]
         with self._lock:
-            self._conn.execute(
+            db_execute(
+                self._conn,
                 "INSERT INTO sessions (session_id, scenario_path, "
                 "created_at, last_touched_at, ttl_seconds, branch_root) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
@@ -93,11 +96,12 @@ class SessionStore:
     def get(self, session_id: str) -> Session | None:
         if session_id in self._cache:
             return self._cache[session_id]
-        row = self._conn.execute(
+        row = db_execute_one(
+            self._conn,
             "SELECT session_id, scenario_path, created_at, last_touched_at, "
             "ttl_seconds, kuzu_dir, branch_root FROM sessions WHERE session_id = ?",
             [session_id],
-        ).fetchone()
+        )
         if row is None:
             return None
         scenario = os.path.splitext(os.path.basename(row[1]))[0]
@@ -112,7 +116,8 @@ class SessionStore:
     def touch(self, session_id: str) -> None:
         now = datetime.utcnow()
         with self._lock:
-            self._conn.execute(
+            db_execute(
+                self._conn,
                 "UPDATE sessions SET last_touched_at = ? WHERE session_id = ?",
                 [now, session_id],
             )
@@ -124,17 +129,19 @@ class SessionStore:
         if sess is not None:
             sess.cleanup()
         with self._lock:
-            self._conn.execute(
+            db_execute(
+                self._conn,
                 "DELETE FROM sessions WHERE session_id = ?", [session_id],
             )
         self._cache.pop(session_id, None)
 
     def list(self) -> list[Session]:
-        rows = self._conn.execute(
+        rows = db_execute(
+            self._conn,
             "SELECT session_id, scenario_path, created_at, last_touched_at, "
             "ttl_seconds, kuzu_dir, branch_root FROM sessions "
-            "ORDER BY last_touched_at DESC"
-        ).fetchall()
+            "ORDER BY last_touched_at DESC",
+        )
         return [
             Session(
                 session_id=r[0],
@@ -147,10 +154,11 @@ class SessionStore:
 
     def gc(self) -> int:
         """Delete sessions whose last_touched_at + ttl has passed."""
-        rows = self._conn.execute(
+        rows = db_execute(
+            self._conn,
             "SELECT session_id FROM sessions "
-            "WHERE last_touched_at + INTERVAL (ttl_seconds) SECOND < NOW()"
-        ).fetchall()
+            "WHERE last_touched_at + INTERVAL (ttl_seconds) SECOND < NOW()",
+        )
         count = 0
         for (session_id,) in rows:
             self.delete(session_id)
