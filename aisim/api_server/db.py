@@ -52,6 +52,9 @@ CREATE TABLE IF NOT EXISTS session_events (
     session_id VARCHAR NOT NULL,
     tick       INTEGER NOT NULL,
     event_type VARCHAR NOT NULL,
+    source_eid INTEGER,
+    target_eid INTEGER,
+    origin     VARCHAR,
     payload_json VARCHAR,
     PRIMARY KEY (session_id, event_id)
 );

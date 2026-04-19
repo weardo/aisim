@@ -60,18 +60,50 @@ def simulate(session_id: str, req: SimulateRequest, request: Request):
                     raise TypeError
             except (TypeError, ValueError):
                 event_id_str = f"synthetic:{session_id}:{int(event.time)}:{event.event_type}:{uuid.uuid4().hex[:8]}"
+
+            # Resolve entity names for payload enrichment
+            registry = world.registry
+            source_eid = getattr(event, "source", None)
+            target_eid = getattr(event, "target", None)
+            source_name = None
+            target_name = None
+            try:
+                if source_eid is not None and int(source_eid) > 0:
+                    source_name = registry.name_of(int(source_eid))
+            except Exception:
+                pass
+            try:
+                if target_eid is not None and int(target_eid) > 0:
+                    target_name = registry.name_of(int(target_eid))
+            except Exception:
+                pass
+
+            # Enrich payload with resolved names so frontend doesn't have to round-trip
+            raw_payload = getattr(event, "payload", None) or {}
+            if isinstance(raw_payload, dict):
+                enriched = dict(raw_payload)
+                if source_name:
+                    enriched.setdefault("source_name", source_name)
+                if target_name:
+                    enriched.setdefault("target_name", target_name)
+            else:
+                enriched = {"_raw": str(raw_payload)}
+
             try:
                 cur = duck.cursor()
                 cur.execute(
                     "INSERT OR IGNORE INTO session_events "
-                    "(event_id, session_id, tick, event_type, payload_json) "
-                    "VALUES (?, ?, ?, ?, ?)",
+                    "(event_id, session_id, tick, event_type, source_eid, target_eid, origin, payload_json) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     [
                         event_id_str,
                         session_id,
                         int(event.time),
                         str(event.event_type),
-                        _json_dumps_safe(getattr(event, "payload", None)),
+                        int(source_eid) if source_eid is not None else None,
+                        int(target_eid) if target_eid is not None else None,
+                        str(getattr(event, "origin", "")) or None,
+                        _json_dumps_safe(enriched),
                     ],
                 )
                 cur.close()

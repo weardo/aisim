@@ -29,18 +29,23 @@ def _seed_events(duck, session_id: str, ticks_and_types: list[tuple[int, str]]) 
     """Insert dummy rows into session_events for endpoint testing."""
     duck.execute("""
         CREATE TABLE IF NOT EXISTS session_events (
-            event_id  VARCHAR PRIMARY KEY,
+            event_id   VARCHAR NOT NULL,
             session_id VARCHAR NOT NULL,
-            tick      INTEGER NOT NULL,
+            tick       INTEGER NOT NULL,
             event_type VARCHAR NOT NULL,
-            payload_json VARCHAR
+            source_eid INTEGER,
+            target_eid INTEGER,
+            origin     VARCHAR,
+            payload_json VARCHAR,
+            PRIMARY KEY (session_id, event_id)
         )
     """)
     for tick, event_type in ticks_and_types:
         duck.execute(
-            "INSERT INTO session_events (event_id, session_id, tick, event_type, payload_json) "
-            "VALUES (?, ?, ?, ?, ?)",
-            [uuid.uuid4().hex, session_id, tick, event_type, "{}"],
+            "INSERT INTO session_events "
+            "(event_id, session_id, tick, event_type, source_eid, target_eid, origin, payload_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [uuid.uuid4().hex, session_id, tick, event_type, None, None, None, "{}"],
         )
 
 
@@ -99,12 +104,18 @@ def test_events_range_returns_windowed_events(ephemeral_db_path, tmp_path):
     # Only ticks 10..20 should be returned
     assert len(events) == 3
     assert all(10 <= e["tick"] <= 20 for e in events)
-    # Response shape must include required keys
+    # Response shape must include required keys (including new enriched fields)
     for e in events:
         assert "tick" in e
         assert "event_id" in e
         assert "event_type" in e
         assert "payload" in e
+        assert isinstance(e["payload"], dict), "payload must be a dict, not a raw string"
+        assert "source_eid" in e
+        assert "target_eid" in e
+        assert "source_name" in e
+        assert "target_name" in e
+        assert "origin" in e
 
 
 def test_events_range_filters_by_session_id(ephemeral_db_path, tmp_path):
@@ -195,12 +206,18 @@ def test_simulate_persists_events_to_session_events(ephemeral_db_path, tmp_path)
         "Check that the _event_sink fires after graph.create_event() assigns event_id."
     )
 
-    # Verify response shape
+    # Verify response shape (enriched)
     for e in events:
         assert "tick" in e
         assert "event_id" in e
         assert "event_type" in e
         assert "payload" in e
+        assert isinstance(e["payload"], dict), "payload must be a dict, not a raw string"
+        assert "source_eid" in e
+        assert "target_eid" in e
+        assert "source_name" in e
+        assert "target_name" in e
+        assert "origin" in e
 
 
 def test_persisted_events_have_numeric_or_synthetic_ids(ephemeral_db_path, tmp_path):

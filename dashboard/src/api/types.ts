@@ -58,7 +58,12 @@ export interface Event {
   tick: number;
   event_id: string;
   event_type: string;
-  payload: Record<string, unknown> | string;
+  payload: Record<string, unknown>;
+  source_eid?: number | null;
+  target_eid?: number | null;
+  source_name?: string | null;
+  target_name?: string | null;
+  origin?: string | null;
 }
 
 export interface CascadeNode {

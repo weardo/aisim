@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from aisim.api_server.db import db_execute
@@ -78,20 +80,42 @@ def get_events_range(
     duck = request.app.state.db
     rows = db_execute(
         duck,
-        "SELECT tick, event_id, event_type, payload_json "
+        "SELECT tick, event_id, event_type, source_eid, target_eid, origin, payload_json "
         "FROM session_events "
         "WHERE session_id = ? AND tick BETWEEN ? AND ? "
         "ORDER BY tick, event_id",
         [session_id, from_tick, to_tick],
     )
-    return {
-        "events": [
-            {
-                "tick": int(r[0]),
-                "event_id": r[1],
-                "event_type": r[2],
-                "payload": r[3],
-            }
-            for r in rows
-        ]
-    }
+
+    # Resolve entity names from session's registry if available
+    store = request.app.state.sessions
+    sess = store.get(session_id)
+    id_to_name: dict[int, str] = {}
+    if sess is not None and sess._world is not None:
+        id_to_name = getattr(sess._world.registry, "_id_to_name", {}) or {}
+
+    events = []
+    for r in rows:
+        tick, event_id, event_type, source_eid, target_eid, origin, payload_json = r
+        try:
+            payload = json.loads(payload_json) if payload_json else {}
+        except Exception:
+            payload = {"_raw": payload_json}
+        src_name = id_to_name.get(int(source_eid)) if source_eid is not None else None
+        tgt_name = id_to_name.get(int(target_eid)) if target_eid is not None else None
+        # Prefer payload-embedded names when registry isn't rehydrated
+        if isinstance(payload, dict):
+            src_name = src_name or payload.get("source_name")
+            tgt_name = tgt_name or payload.get("target_name")
+        events.append({
+            "tick": int(tick),
+            "event_id": event_id,
+            "event_type": event_type,
+            "source_eid": int(source_eid) if source_eid is not None else None,
+            "target_eid": int(target_eid) if target_eid is not None else None,
+            "source_name": src_name,
+            "target_name": tgt_name,
+            "origin": origin,
+            "payload": payload,
+        })
+    return {"events": events}

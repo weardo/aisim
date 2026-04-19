@@ -9,11 +9,10 @@ export interface TimelineInput {
 
 export function buildTimelineOption(input: TimelineInput): Record<string, unknown> {
   const { events, currentTick, totalTicks } = input;
-  // Each datapoint carries structured info for the tooltip
+  // Each datapoint spreads the full event so the tooltip has access to all fields
   const scatterData = events.map(e => ({
-    value: [e.tick, 0.5],
-    name: e.event_type,
-    event_id: e.event_id,
+    value: [e.tick, 0.5] as [number, number],
+    ...e,
   }));
   return {
     backgroundColor: 'transparent',
@@ -30,12 +29,18 @@ export function buildTimelineOption(input: TimelineInput): Record<string, unknow
       backgroundColor: tokens.bg.panel,
       borderColor: tokens.border.strong,
       textStyle: { color: tokens.text.primary, fontSize: 12 },
-      formatter: (p: { data?: { event_id?: string }; name?: string; value?: [number, number] }) => {
-        const tick = p.value?.[0];
-        const type = p.name;
-        const id = p.data?.event_id;
-        if (id == null) return '';
-        return `<b>${type}</b><br/>tick ${tick}<br/><span style="color:${tokens.text.muted};font-family:var(--font-mono);font-size:10px;">event_id ${id}</span>`;
+      formatter: (p: { data?: Event & { value?: [number, number] }; name?: string; value?: [number, number] }) => {
+        const ev = p.data as (Event & { value?: [number, number] }) | undefined;
+        if (!ev?.event_id) return '';
+        const src = ev.source_name ?? (ev.source_eid ? `#${ev.source_eid}` : null);
+        const tgt = ev.target_name ?? (ev.target_eid ? `#${ev.target_eid}` : null);
+        const route = src && tgt ? `${src} → ${tgt}` : src ? `by ${src}` : tgt ? `on ${tgt}` : '';
+        let sev = '';
+        if (ev.payload && typeof ev.payload === 'object') {
+          const s = (ev.payload as Record<string, unknown>).severity;
+          if (s) sev = ` · ${s}`;
+        }
+        return `<b>${ev.event_type}</b>${sev}<br/>tick ${ev.tick}${route ? '<br/>' + route : ''}`;
       },
     },
     series: [
