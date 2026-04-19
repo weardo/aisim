@@ -1,7 +1,6 @@
 import { Link, useParams } from 'react-router';
 import { useSession } from '@/api/queries/useSession';
 import { useBranches } from '@/api/queries/useBranches';
-import { LayoutPresetPicker } from '@/workspace/LayoutPresetPicker';
 
 export function TitleBar() {
   const { sessionId, branchId } = useParams<{ sessionId?: string; branchId?: string }>();
@@ -30,9 +29,6 @@ export function TitleBar() {
           ⎇ {currentBranch.name}
         </span>
       )}
-      <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
-        {sessionId && <LayoutPresetPicker />}
-      </div>
     </header>
   );
 }

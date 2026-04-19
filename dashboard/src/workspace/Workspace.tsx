@@ -7,6 +7,8 @@ import { useWorkspaceStore } from '@/state/workspaceStore';
 import { defaultLayouts } from './defaultLayouts';
 import { PanelHost } from './PanelHost';
 import { serializeLayout, deserializeLayout } from './LayoutSerializer';
+import { AddPanelMenu } from './AddPanelMenu';
+import { LayoutPresetPicker } from './LayoutPresetPicker';
 
 export function Workspace() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -36,12 +38,24 @@ export function Workspace() {
   }, [layout, panels, panelParam, setSearchParams]);
 
   return (
-    <div className="mosaic-blueprint-theme bp5-dark" style={{ height: '100%', width: '100%' }}>
-      <Mosaic<string>
-        renderTile={(id, path) => <PanelHost id={id} path={path} />}
-        value={layout}
-        onChange={next => setLayout(next)}
-      />
+    <div className="mosaic-blueprint-theme bp5-dark" style={{ height: '100%', width: '100%', display: 'flex', flexDirection: 'column' }}>
+      <div style={{
+        display: 'flex', gap: 8, padding: '4px 8px',
+        borderBottom: '1px solid var(--border-subtle)',
+        background: 'var(--bg-panel)',
+        alignItems: 'center',
+      }}>
+        <AddPanelMenu />
+        <div style={{ color: 'var(--text-muted)', fontSize: 11, fontFamily: 'var(--font-mono)' }}>·</div>
+        <LayoutPresetPicker />
+      </div>
+      <div style={{ flex: 1, minHeight: 0 }}>
+        <Mosaic<string>
+          renderTile={(id, path) => <PanelHost id={id} path={path} />}
+          value={layout}
+          onChange={next => setLayout(next)}
+        />
+      </div>
     </div>
   );
 }
