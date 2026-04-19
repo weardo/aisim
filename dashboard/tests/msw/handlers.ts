@@ -1,7 +1,7 @@
 import { http, HttpResponse } from 'msw';
 import type {
   Session, Branch, Snapshot, Job, CalibrationStatus, SignatureRow,
-  Scenario, Coefficient, Event, Cascade,
+  Scenario, Coefficient, Event, Cascade, BaseDataSet,
 } from '@/api/types';
 
 const BASE = '/api';
@@ -62,8 +62,15 @@ export function makeSnapshot(sessionId: string, branchId: string, tick: number):
   };
 }
 
+const baseDataSets: BaseDataSet[] = [
+  { path: 'data/world_2026', name: 'world_2026', description: 'Default world state 2026', has_gdelt: true, entity_count: 195 },
+  { path: 'data/world_2020', name: 'world_2020', description: 'World state 2020', has_gdelt: true, entity_count: 195 },
+];
+
 export const defaultHandlers = [
   http.get(`${BASE}/scenarios`, () => HttpResponse.json({ scenarios })),
+  http.get(`${BASE}/base-data`, () => HttpResponse.json({ base_data: baseDataSets })),
+  http.post(`${BASE}/scenario`, async () => HttpResponse.json({ path: 'scenarios/saved.yaml', name: 'saved' })),
   http.get(`${BASE}/nations`, () => HttpResponse.json({ nations })),
   http.get(`${BASE}/coefficients`, () => HttpResponse.json({ coefficients })),
   http.get(`${BASE}/rules`, () => HttpResponse.json({ rules: [] })),

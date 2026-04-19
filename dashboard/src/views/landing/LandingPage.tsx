@@ -1,6 +1,6 @@
 import { Link, useNavigate, useLocation } from 'react-router';
 import { useSessions } from '@/api/queries/useSessions';
-import { ScenarioPickerModal } from './ScenarioPickerModal';
+import { SessionBuilderModal } from './SessionBuilderModal';
 
 export function LandingPage() {
   const { data: sessions, isLoading, error } = useSessions();
@@ -41,7 +41,7 @@ export function LandingPage() {
       {sessions && sessions.length === 0 && (
         <p style={{ color: 'var(--text-muted)' }}>No sessions yet. Run your first scenario.</p>
       )}
-      {showModal && <ScenarioPickerModal onClose={() => navigate('/')} />}
+      {showModal && <SessionBuilderModal onClose={() => navigate('/')} />}
     </div>
   );
 }

@@ -120,3 +120,36 @@ export interface SignatureRow {
 
 export interface Scenario { name: string; path: string; description?: string; }
 export interface Coefficient { name: string; value: number | string | boolean | null; }
+
+export interface BaseDataSet {
+  path: string;
+  name: string;
+  description: string;
+  has_gdelt: boolean;
+  entity_count: number | null;
+}
+
+export interface CustomEvent {
+  tick: number;
+  type: string;
+  source?: string;
+  target?: string;
+  payload?: Record<string, unknown>;
+}
+
+export interface GdeltRange {
+  start: string;  // YYYY-MM-DD
+  end: string;
+}
+
+export interface ComposedSessionInput {
+  base_data: string;
+  duration_ticks: number;
+  name?: string;
+  gdelt_range?: GdeltRange | null;
+  events?: CustomEvent[];
+}
+
+export interface ShortcutSessionInput {
+  scenario_path: string;
+}
