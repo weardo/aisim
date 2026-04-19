@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useMemo } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import Sigma from 'sigma';
 import forceAtlas2 from 'graphology-layout-forceatlas2';
@@ -6,7 +6,8 @@ import { useTickSnapshot } from '@/api/queries/useTickSnapshot';
 import { useWorkspaceStore } from '@/state/workspaceStore';
 import { useSelectionStore } from '@/state/selectionStore';
 import { useHighlightStore } from '@/state/highlightStore';
-import { buildGraph } from './buildGraph';
+import { useNetworkFiltersStore } from '@/state/networkFiltersStore';
+import { RELATIONSHIP_COLORS, buildGraph } from './buildGraph';
 import { tokens } from '@/app/theme';
 
 interface ViewProps { params: Record<string, unknown>; }
@@ -39,9 +40,24 @@ export function NetworkView(_: ViewProps) {
   const hoverEntity = useSelectionStore(s => s.hoverEntity);
   const highlighted = useHighlightStore(s => s.highlighted);
 
+  const visibleTypes = useNetworkFiltersStore(s => s.visibleTypes);
+  const setVisible = useNetworkFiltersStore(s => s.setVisible);
+
   const containerRef = useRef<HTMLDivElement>(null);
   const sigmaRef = useRef<Sigma | null>(null);
   const [, forceRefresh] = useState(0);
+  const [edgeTooltip, setEdgeTooltip] = useState<{ x: number; y: number; html: string } | null>(null);
+
+  // Count edges per type from the raw snapshot (before filtering)
+  const edgeCountsByType = useMemo(() => {
+    const counts: Record<string, number> = {};
+    if (snapshot) {
+      for (const r of snapshot.relationships) {
+        counts[r.type] = (counts[r.type] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }, [snapshot]);
 
   // Repaint Sigma whenever hover / selection / highlight changes
   useEffect(() => {
@@ -60,7 +76,7 @@ export function NetworkView(_: ViewProps) {
   useEffect(() => {
     if (!snapshot || !containerRef.current) return;
 
-    const graph = buildGraph(snapshot);
+    const graph = buildGraph(snapshot, visibleTypes);
     const fa2Settings = {
       ...forceAtlas2.inferSettings(graph),
       gravity: 1,
@@ -132,11 +148,85 @@ export function NetworkView(_: ViewProps) {
     sigmaRef.current.on('enterNode', ({ node }: { node: string }) => setHover(node));
     sigmaRef.current.on('leaveNode', () => setHover(null));
 
+    sigmaRef.current.on('enterEdge', ({ edge, event }) => {
+      const g = sigmaRef.current?.getGraph();
+      if (!g) return;
+      const [src, tgt] = g.extremities(edge);
+      const srcName = g.getNodeAttribute(src, 'label') as string;
+      const tgtName = g.getNodeAttribute(tgt, 'label') as string;
+      const type = g.getEdgeAttribute(edge, 'relationshipType') as string;
+      const size = g.getEdgeAttribute(edge, 'size') as number | undefined;
+      const strength = typeof size === 'number' ? (size - 0.5) / 2 : '?';
+      setEdgeTooltip({
+        x: (event?.x ?? 0) + 12,
+        y: (event?.y ?? 0) + 12,
+        html: `${srcName} ↔ ${tgtName}: ${type} (${typeof strength === 'number' ? strength.toFixed(2) : strength})`,
+      });
+    });
+    sigmaRef.current.on('leaveEdge', () => setEdgeTooltip(null));
+
     return () => { sigmaRef.current?.kill(); sigmaRef.current = null; };
-  }, [snapshot, selectedEntity, hoverEntity, setHover, setSearchParams]);
+  }, [snapshot, selectedEntity, hoverEntity, setHover, setSearchParams, visibleTypes]);
 
   if (isLoading) {
     return <div style={{ padding: 16, color: 'var(--text-muted)' }}>Laying out graph…</div>;
   }
-  return <div ref={containerRef} style={{ height: '100%', width: '100%' }} />;
+
+  return (
+    <div style={{ height: '100%', width: '100%', display: 'flex', flexDirection: 'column' }}>
+      {/* Legend / filter strip */}
+      <div style={{
+        display: 'flex', gap: 8, padding: '4px 8px',
+        fontSize: 11, color: 'var(--text-secondary)', flexWrap: 'wrap',
+        borderBottom: '1px solid var(--border-subtle)',
+        background: 'var(--bg-panel)',
+      }}>
+        {Object.entries(RELATIONSHIP_COLORS).map(([type, color]) => {
+          const visible = visibleTypes[type] ?? true;
+          const count = edgeCountsByType[type] ?? 0;
+          return (
+            <button
+              type="button"
+              key={type}
+              onClick={() => setVisible(type, !visible)}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 4,
+                padding: '2px 6px',
+                background: visible ? 'var(--bg-hover)' : 'transparent',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 3,
+                cursor: 'pointer',
+                opacity: visible ? 1 : 0.4,
+                color: 'var(--text-secondary)',
+                fontSize: 10,
+                fontFamily: 'var(--font-sans)',
+              }}
+            >
+              <span style={{ width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0 }} />
+              <span>{type}</span>
+              <span style={{ color: 'var(--text-muted)' }}>{count}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Graph container */}
+      <div style={{ flex: 1, position: 'relative' }}>
+        <div ref={containerRef} style={{ height: '100%', width: '100%' }} />
+        {edgeTooltip && (
+          <div
+            style={{
+              position: 'absolute',
+              left: edgeTooltip.x, top: edgeTooltip.y,
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border-strong)',
+              padding: '4px 8px', borderRadius: 3,
+              fontSize: 11, pointerEvents: 'none',
+              zIndex: 100,
+            }}
+          >{edgeTooltip.html}</div>
+        )}
+      </div>
+    </div>
+  );
 }

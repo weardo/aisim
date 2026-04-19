@@ -2,6 +2,28 @@ import Graph from 'graphology';
 import type { Snapshot } from '@/api/types';
 import { tokens } from '@/app/theme';
 
+export const RELATIONSHIP_COLORS: Record<string, string> = {
+  TRADES_WITH:   '#57c389',  // green — economic
+  ALLIED_WITH:   '#7aa9ff',  // blue — treaty
+  RIVALS:        '#e06b6b',  // red — adversarial
+  SANCTIONS:     '#f09868',  // orange — punitive
+  SUPPLIES:      '#8ed3b3',  // teal — dependency
+  CULTURAL_TIES: '#c7a7e0',  // purple — heritage
+  INFLUENCES:    '#e0b050',  // amber — soft-power
+  BORDERS:       '#5c6374',  // muted — geographic
+};
+
+export const RELATIONSHIP_DEFAULT_VISIBLE: Record<string, boolean> = {
+  TRADES_WITH:   true,
+  ALLIED_WITH:   true,
+  RIVALS:        true,
+  SANCTIONS:     true,
+  SUPPLIES:      false,
+  CULTURAL_TIES: false,
+  INFLUENCES:    false,
+  BORDERS:       false,
+};
+
 // Map backend entity_type / domain value → our domain color palette.
 const TYPE_TO_DOMAIN: Record<string, keyof typeof tokens.domain> = {
   nation: 'geopolitics',
@@ -23,7 +45,10 @@ function resolveNodeColor(entityDomain: string, entityType: string): string {
   return tokens.text.secondary;
 }
 
-export function buildGraph(snapshot: Snapshot): Graph {
+export function buildGraph(
+  snapshot: Snapshot,
+  visibleTypes?: Record<string, boolean>,
+): Graph {
   const g = new Graph({ type: 'undirected', multi: true });
   // Spread nodes around a circle so FA2 has something to work with
   const n = snapshot.entities.length || 1;
@@ -43,24 +68,17 @@ export function buildGraph(snapshot: Snapshot): Graph {
   const seen = new Set<string>();
   for (const r of snapshot.relationships) {
     if (!g.hasNode(r.source) || !g.hasNode(r.target)) continue;
+    if (visibleTypes && visibleTypes[r.type] === false) continue;
     const [a, b] = [r.source, r.target].sort();
     const key = `${a}__${b}__${r.type}`;
     if (seen.has(key)) continue;
     seen.add(key);
     g.addEdgeWithKey(key, r.source, r.target, {
       size: Math.max(0.5, r.strength * 2),
-      color: edgeColor(r.type),
+      color: RELATIONSHIP_COLORS[r.type] ?? tokens.border.strong,
       // Sigma's `type` must name a rendering program; keep business type separate.
       relationshipType: r.type,
     });
   }
   return g;
-}
-
-function edgeColor(type: string): string {
-  const t = type.toLowerCase();
-  if (t.includes('ally') || t.includes('allied')) return tokens.text.accent;
-  if (t.includes('trade')) return tokens.text.success;
-  if (t.includes('conflict') || t.includes('sanction')) return tokens.text.error;
-  return tokens.border.strong;
 }
