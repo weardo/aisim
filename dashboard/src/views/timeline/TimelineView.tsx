@@ -1,4 +1,4 @@
-import { useNavigate, useParams } from 'react-router';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
 import ReactECharts from 'echarts-for-react';
 import { useSessionEvents } from '@/api/queries/useSessionEvents';
 import { useSession } from '@/api/queries/useSession';
@@ -10,6 +10,7 @@ interface ViewProps { params: Record<string, unknown>; }
 
 export function TimelineView(_: ViewProps) {
   const { sessionId, branchId, tick } = useParams<{ sessionId?: string; branchId?: string; tick?: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const dragTick = useWorkspaceStore(s => s.dragTick);
   const setDragTick = useWorkspaceStore(s => s.setDragTick);
@@ -20,7 +21,8 @@ export function TimelineView(_: ViewProps) {
   const isRunning = session?.status === 'running';
   const maxScrubber = isRunning ? (session?.current_tick ?? 0) : totalTicks;
   const { data: events } = useSessionEvents(sessionId, 0, totalTicks);
-  const option = buildTimelineOption({ events: events ?? [], currentTick: displayTick, totalTicks });
+  const selectedEventId = searchParams.get('event');
+  const option = buildTimelineOption({ events: events ?? [], currentTick: displayTick, totalTicks, selectedEventId });
 
   const commit = (v: number) => {
     setDragTick(null);
@@ -30,7 +32,8 @@ export function TimelineView(_: ViewProps) {
 
   const onEvents = {
     click: (p: { seriesName?: string; data?: { value?: [number, number]; event_id?: string }; name?: string }) => {
-      if (p.seriesName !== 'events') return;
+      const validSeries = ['past', 'present', 'future', 'selected'];
+      if (!p.seriesName || !validSeries.includes(p.seriesName)) return;
       const clickedTick = p.data?.value?.[0];
       if (clickedTick === undefined) return;
       const eventId = p.data?.event_id;

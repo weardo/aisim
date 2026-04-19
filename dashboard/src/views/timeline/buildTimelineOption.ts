@@ -5,15 +5,40 @@ export interface TimelineInput {
   events: Event[];
   currentTick: number;
   totalTicks: number;
+  selectedEventId?: string | null;
 }
 
 export function buildTimelineOption(input: TimelineInput): Record<string, unknown> {
-  const { events, currentTick, totalTicks } = input;
-  // Each datapoint spreads the full event so the tooltip has access to all fields
-  const scatterData = events.map(e => ({
-    value: [e.tick, 0.5] as [number, number],
-    ...e,
-  }));
+  const { events, currentTick, totalTicks, selectedEventId } = input;
+
+  const past: any[] = [];
+  const present: any[] = [];
+  const future: any[] = [];
+  const selected: any[] = [];
+
+  for (const e of events) {
+    const entry = { value: [e.tick, 0.5] as [number, number], ...e };
+    if (selectedEventId && e.event_id === selectedEventId) {
+      selected.push(entry);
+    } else if (e.tick < currentTick) {
+      past.push(entry);
+    } else if (e.tick === currentTick) {
+      present.push(entry);
+    } else {
+      future.push(entry);
+    }
+  }
+
+  const makeScatter = (name: string, data: any[], color: string, size: number, symbol = 'circle') => ({
+    type: 'scatter',
+    name,
+    data,
+    symbolSize: size,
+    symbol,
+    itemStyle: { color, borderColor: tokens.bg.app, borderWidth: 1 },
+    emphasis: { scale: 1.4, itemStyle: { color: tokens.text.warn } },
+  });
+
   return {
     backgroundColor: 'transparent',
     grid: { top: 20, right: 20, bottom: 60, left: 40 },
@@ -44,13 +69,10 @@ export function buildTimelineOption(input: TimelineInput): Record<string, unknow
       },
     },
     series: [
-      {
-        type: 'scatter', name: 'events',
-        data: scatterData,
-        symbolSize: 10,
-        itemStyle: { color: tokens.text.accent, borderColor: tokens.bg.app, borderWidth: 1 },
-        emphasis: { scale: 1.5, itemStyle: { color: tokens.text.warn } },
-      },
+      makeScatter('past', past, `${tokens.text.success}B0`, 7),
+      makeScatter('future', future, tokens.text.muted, 6),
+      makeScatter('present', present, tokens.text.warn, 11),
+      makeScatter('selected', selected, tokens.text.accent, 13, 'diamond'),
       {
         type: 'line', name: 'cursor',
         data: [[currentTick, 0], [currentTick, 1]],
