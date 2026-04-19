@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
+import uuid
 
+import yaml
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from aisim.api_server.db import db_execute
@@ -25,10 +28,64 @@ def _to_response(sess) -> dict:
     }
 
 
+def _start_date_from_gdelt(gdelt_range):
+    return gdelt_range.start if gdelt_range else None
+
+
+def _event_to_yaml(e):
+    out = {"tick": e.tick, "type": e.type}
+    if e.source:
+        out["source"] = e.source
+    if e.target:
+        out["target"] = e.target
+    if e.payload:
+        out["payload"] = e.payload
+    return out
+
+
 @router.post("/session", status_code=201)
 def create_session(req: CreateSessionRequest, request: Request):
     store = request.app.state.sessions
-    sess = store.create(req.scenario_path)
+
+    # Shortcut: load from scenario file
+    if req.scenario_path:
+        sess = store.create(req.scenario_path)
+        return _to_response(sess)
+
+    # Composed: build an in-memory scenario
+    if not req.base_data or req.duration_ticks is None:
+        raise HTTPException(
+            status_code=422,
+            detail="either scenario_path OR (base_data + duration_ticks) must be provided",
+        )
+
+    tmp_dir = os.path.join("scenarios", "_tmp")
+    os.makedirs(tmp_dir, exist_ok=True)
+    tmp_name = f"_session_{uuid.uuid4().hex[:8]}.yaml"
+    tmp_path = os.path.join(tmp_dir, tmp_name)
+
+    scenario_yaml = {
+        "name": req.name or "Custom session",
+        "start_date": _start_date_from_gdelt(req.gdelt_range) or "2026-01-01",
+        "duration_ticks": req.duration_ticks,
+        "base_data": req.base_data,
+        "events": [_event_to_yaml(e) for e in req.events],
+    }
+    if req.gdelt_range:
+        scenario_yaml["event_database"] = (
+            f"data/gdelt/{req.gdelt_range.start}_{req.gdelt_range.end}"
+        )
+
+    try:
+        with open(tmp_path, "w") as f:
+            yaml.safe_dump(scenario_yaml, f, sort_keys=False)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to write temporary scenario file: {exc}",
+        ) from exc
+
+    sess = store.create(tmp_path)
     return _to_response(sess)
 
 

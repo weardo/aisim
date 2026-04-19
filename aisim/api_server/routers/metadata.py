@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import APIRouter, Request
+import yaml
+from fastapi import APIRouter, HTTPException, Request
 
 from aisim.api_server.db import db_execute, db_execute_one
+from aisim.api_server.schemas import SaveScenarioRequest
 
 
 router = APIRouter()
@@ -12,6 +14,7 @@ router = APIRouter()
 # Project root: aisim package's parent directory.
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
 _SCENARIOS_DIR = _PROJECT_ROOT / "scenarios"
+_DATA_DIR = _PROJECT_ROOT / "data"
 
 
 @router.get("/scenarios")
@@ -98,3 +101,81 @@ def calibration_status(request: Request):
         "learned_counter_rows": int(counter_rows),
         "top_path_signatures": top_list,
     }
+
+
+@router.get("/base-data")
+def list_base_data():
+    """List available world base-data directories."""
+    if not _DATA_DIR.is_dir():
+        return {"base_data": []}
+    results = []
+    for entry in sorted(_DATA_DIR.iterdir()):
+        if not entry.is_dir() or entry.name.startswith((".", "_")) or entry.name == "gdelt":
+            continue
+        # A valid base_data dir must have at least one data file (yaml or csv).
+        has_data = any(entry.glob("*.yaml")) or any(entry.glob("*.csv"))
+        if not has_data:
+            continue
+        entity_count = None
+        try:
+            entities_file = entry / "entities.yaml"
+            if entities_file.exists():
+                with open(entities_file) as f:
+                    ents = yaml.safe_load(f) or []
+                entity_count = len(ents) if isinstance(ents, list) else len(ents.keys())
+        except Exception:
+            pass
+        results.append({
+            "path": str(entry.relative_to(_PROJECT_ROOT)),
+            "name": entry.name,
+            "description": f"World state: {entry.name}",
+            "has_gdelt": (_DATA_DIR / "gdelt").is_dir(),
+            "entity_count": entity_count,
+        })
+    return {"base_data": results}
+
+
+def _event_to_yaml_min(e):
+    out = {"tick": e.tick, "type": e.type}
+    if e.source:
+        out["source"] = e.source
+    if e.target:
+        out["target"] = e.target
+    if e.payload:
+        out["payload"] = e.payload
+    return out
+
+
+@router.post("/scenario", status_code=201)
+def save_scenario(req: SaveScenarioRequest):
+    """Save a composed session config as a reusable scenario YAML."""
+    _SCENARIOS_DIR.mkdir(exist_ok=True)
+    target = _SCENARIOS_DIR / req.filename
+    if target.exists():
+        raise HTTPException(
+            status_code=409,
+            detail=f"scenario {req.filename} already exists",
+        )
+
+    scenario_dict = {
+        "name": req.name or req.filename.rsplit(".", 1)[0],
+        "start_date": req.gdelt_range.start if req.gdelt_range else "2026-01-01",
+        "duration_ticks": req.duration_ticks,
+        "base_data": req.base_data,
+        "events": [_event_to_yaml_min(e) for e in req.events],
+    }
+    if req.gdelt_range:
+        scenario_dict["event_database"] = (
+            f"data/gdelt/{req.gdelt_range.start}_{req.gdelt_range.end}"
+        )
+
+    try:
+        with open(target, "w") as f:
+            yaml.safe_dump(scenario_dict, f, sort_keys=False)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to write scenario file: {exc}",
+        ) from exc
+
+    return {"path": f"scenarios/{req.filename}", "name": target.stem}

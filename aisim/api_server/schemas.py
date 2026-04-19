@@ -1,17 +1,69 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 # ------------------------------------------------------------------
 # Sessions
 # ------------------------------------------------------------------
 
+class GdeltRange(BaseModel):
+    start: str  # ISO date
+    end: str
+
+
+class CustomEvent(BaseModel):
+    tick: int
+    type: str
+    source: str | None = None
+    target: str | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
 class CreateSessionRequest(BaseModel):
-    scenario_path: str = Field(..., description="Filesystem path to the scenario YAML")
+    # Shortcut — load an existing scenario YAML
+    scenario_path: str | None = None
+
+    # Composed session (used when scenario_path is None)
+    base_data: str | None = None
+    duration_ticks: int | None = None
+    name: str | None = None
+    gdelt_range: GdeltRange | None = None
+    events: list[CustomEvent] = Field(default_factory=list)
+
+    @field_validator('events', mode='before')
+    @classmethod
+    def validate_events(cls, v):
+        return v or []
+
+
+class SaveScenarioRequest(BaseModel):
+    filename: str
+    base_data: str
+    duration_ticks: int
+    name: str | None = None
+    gdelt_range: GdeltRange | None = None
+    events: list[CustomEvent] = Field(default_factory=list)
+
+    @field_validator('filename')
+    @classmethod
+    def clean_filename(cls, v: str) -> str:
+        v = v.strip()
+        if not v.endswith('.yaml'):
+            v += '.yaml'
+        # Only alphanumeric, dash, underscore, dot
+        if not re.match(r'^[A-Za-z0-9_.-]+$', v):
+            raise ValueError('filename must contain only letters, numbers, _, -, .')
+        return v
+
+    @field_validator('events', mode='before')
+    @classmethod
+    def validate_events(cls, v):
+        return v or []
 
 
 class SessionResponse(BaseModel):
