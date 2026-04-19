@@ -632,13 +632,6 @@ class World:
             if event is None:
                 break
 
-            # Optional external sink (e.g. API server persisting to session_events).
-            if self._event_sink is not None:
-                try:
-                    self._event_sink(event)
-                except Exception:
-                    pass
-
             # Phase 4: Trigger periodic checkpoints when the NEXT event's
             # tick is strictly past the next scheduled checkpoint. At that
             # point all events at ckpt_tick and earlier have been fully
@@ -665,6 +658,13 @@ class World:
                     origin=event.origin,
                     payload=self._serialize_payload(event.payload),
                 )
+                # Optional external sink — called after event_id is assigned so
+                # the sink sees the Kuzu-generated integer ID on the event object.
+                if self._event_sink is not None:
+                    try:
+                        self._event_sink(event)
+                    except Exception:
+                        pass
             else:
                 # Scheduled events: batched persistence path for performance.
                 self._event_persist_buffer.append({

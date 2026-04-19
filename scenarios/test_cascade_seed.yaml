@@ -1,0 +1,19 @@
+name: "Test Cascade Seed (single early event for unit tests)"
+start_date: "2026-01-01"
+duration_ticks: 50
+base_data: "data/world_2026"
+
+events:
+  - tick: 1
+    type: "sanction_imposed"
+    source: "usa"
+    target: "russia"
+    payload:
+      severity: "moderate"
+      sectors: ["energy"]
+
+outputs:
+  - entity: "usa"
+    fields: ["economy.gdp"]
+  - entity: "russia"
+    fields: ["economy.gdp"]

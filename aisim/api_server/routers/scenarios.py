@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import uuid
 
 from fastapi import APIRouter, Request
 
@@ -53,17 +52,22 @@ def simulate(session_id: str, req: SimulateRequest, request: Request):
         cur = duck.cursor()
 
         def _persist(event) -> None:
+            kuzu_id = getattr(event, "event_id", None)
+            # Only persist events that have a Kuzu integer ID — those are the
+            # ones the Consequences panel can look up for cascades.
+            if kuzu_id is None:
+                return
             try:
-                event_id = str(
-                    getattr(event, "event_id", None)
-                    or f"{session_id}:{event.time}:{event.event_type}:{uuid.uuid4().hex[:8]}"
-                )
+                ki = int(kuzu_id)
+            except (TypeError, ValueError):
+                return
+            try:
                 cur.execute(
                     "INSERT OR IGNORE INTO session_events "
                     "(event_id, session_id, tick, event_type, payload_json) "
                     "VALUES (?, ?, ?, ?, ?)",
                     [
-                        event_id,
+                        str(ki),
                         session_id,
                         int(event.time),
                         str(event.event_type),
@@ -71,12 +75,7 @@ def simulate(session_id: str, req: SimulateRequest, request: Request):
                     ],
                 )
             except Exception:
-                logger.debug(
-                    "session_events insert failed for session %s tick %s",
-                    session_id,
-                    getattr(event, "time", "?"),
-                    exc_info=True,
-                )
+                pass  # never crash the sim on persistence failures
 
         world._event_sink = _persist
         try:

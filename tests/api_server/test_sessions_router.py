@@ -158,19 +158,23 @@ def test_events_range_missing_to_tick_returns_422(ephemeral_db_path, tmp_path):
 
 
 def test_simulate_persists_events_to_session_events(ephemeral_db_path, tmp_path):
-    """E2E: simulate writes SimEvent rows into session_events so TimelineView has dots."""
+    """E2E: simulate writes SimEvent rows into session_events so TimelineView has dots.
+
+    Uses test_cascade_seed.yaml which places a sanction_imposed event at tick 1
+    so the 5-tick run is guaranteed to produce at least one Kuzu-ID-bearing row.
+    """
     app = create_app(db_path=ephemeral_db_path,
                      branches_root=str(tmp_path / "branches"))
     client = TestClient(app)
 
-    # 1. Create session
+    # 1. Create session with a scenario that has an event at tick 1
     sid = client.post(
-        "/api/session", json={"scenario_path": "scenarios/baseline.yaml"},
+        "/api/session", json={"scenario_path": "scenarios/test_cascade_seed.yaml"},
     ).json()["session_id"]
 
-    # 2. Run simulation for 10 ticks
+    # 2. Run simulation for 5 ticks (event is at tick 1)
     job_resp = client.post(
-        f"/api/session/{sid}/simulate", json={"duration_ticks": 10},
+        f"/api/session/{sid}/simulate", json={"duration_ticks": 5},
     )
     assert job_resp.status_code == 202
     job_id = job_resp.json()["job_id"]
@@ -180,14 +184,15 @@ def test_simulate_persists_events_to_session_events(ephemeral_db_path, tmp_path)
     assert result["status"] == "done", f"Simulation failed: {result.get('error')}"
 
     # 4. Fetch events for the full tick window
-    events_resp = client.get(f"/api/sessions/{sid}/events?from_tick=0&to_tick=10")
+    events_resp = client.get(f"/api/sessions/{sid}/events?from_tick=0&to_tick=5")
     assert events_resp.status_code == 200
     events = events_resp.json()["events"]
 
-    # 5. At least 1 event row must have been written during the 10-tick run
+    # 5. At least 1 event row must have been written (the tick-1 sanction_imposed)
     assert len(events) > 0, (
-        "Expected at least 1 event row in session_events after a 10-tick simulation, "
-        f"but got 0. Check that EventBus.subscribe_all wires correctly."
+        "Expected at least 1 event row in session_events after a 5-tick simulation "
+        "with an event at tick 1, but got 0.  "
+        "Check that the _event_sink fires after graph.create_event() assigns event_id."
     )
 
     # Verify response shape
@@ -196,3 +201,76 @@ def test_simulate_persists_events_to_session_events(ephemeral_db_path, tmp_path)
         assert "event_id" in e
         assert "event_type" in e
         assert "payload" in e
+
+
+def test_persisted_events_have_numeric_ids(ephemeral_db_path, tmp_path):
+    """Every event stored in session_events must have a str-of-int event_id
+    so the Consequences endpoint can call int(event_id) without raising."""
+    app = create_app(db_path=ephemeral_db_path,
+                     branches_root=str(tmp_path / "branches"))
+    client = TestClient(app)
+
+    sid = client.post(
+        "/api/session", json={"scenario_path": "scenarios/test_cascade_seed.yaml"},
+    ).json()["session_id"]
+
+    job_id = client.post(
+        f"/api/session/{sid}/simulate", json={"duration_ticks": 5},
+    ).json()["job_id"]
+
+    result = _wait_job(client, job_id)
+    assert result["status"] == "done", f"Simulation failed: {result.get('error')}"
+
+    events_resp = client.get(f"/api/sessions/{sid}/events?from_tick=0&to_tick=50")
+    assert events_resp.status_code == 200
+    events = events_resp.json()["events"]
+
+    for ev in events:
+        # Every persisted event must have a numeric event_id (stored as str of int)
+        try:
+            int(ev["event_id"])
+        except (ValueError, TypeError) as exc:
+            raise AssertionError(
+                f"event_id {ev['event_id']!r} is not a numeric string — "
+                f"the Consequences panel cannot look it up in Kuzu.  Error: {exc}"
+            ) from exc
+
+
+def test_consequences_returns_cascade_for_persisted_event(ephemeral_db_path, tmp_path):
+    """End-to-end: events persisted by simulate must be look-up-able by the
+    consequences endpoint without the 'cascade unavailable: event_id is not numeric'
+    note."""
+    app = create_app(db_path=ephemeral_db_path,
+                     branches_root=str(tmp_path / "branches"))
+    client = TestClient(app)
+
+    sid = client.post(
+        "/api/session", json={"scenario_path": "scenarios/test_cascade_seed.yaml"},
+    ).json()["session_id"]
+
+    job_id = client.post(
+        f"/api/session/{sid}/simulate", json={"duration_ticks": 5},
+    ).json()["job_id"]
+
+    result = _wait_job(client, job_id)
+    assert result["status"] == "done", f"Simulation failed: {result.get('error')}"
+
+    events_resp = client.get(f"/api/sessions/{sid}/events?from_tick=0&to_tick=50")
+    events = events_resp.json()["events"]
+    if not events:
+        import pytest
+        pytest.skip("No cascade-eligible events emitted by test scenario")
+
+    ev = events[0]
+    eid = ev["event_id"]
+    tick = ev["tick"]
+
+    r = client.get(
+        f"/api/sessions/{sid}/consequences?event_id={eid}&tick={tick}"
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert "nodes" in body
+    assert "edges" in body
+    # The specific error note from the ID mismatch bug must not appear
+    assert "cascade unavailable: event_id is not numeric" not in (body.get("note") or "")
