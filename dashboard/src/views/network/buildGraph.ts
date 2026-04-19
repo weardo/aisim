@@ -47,13 +47,18 @@ function resolveNodeColor(entityDomain: string, entityType: string): string {
 
 export function buildGraph(
   snapshot: Snapshot,
-  visibleTypes?: Record<string, boolean>,
+  visibleRelationshipTypes?: Record<string, boolean>,
+  visibleEntityTypes?: Record<string, boolean>,
 ): Graph {
   const g = new Graph({ type: 'undirected', multi: true });
   // Spread nodes around a circle so FA2 has something to work with
   const n = snapshot.entities.length || 1;
+  const visibleEntityIds = new Set<string>();
   for (let i = 0; i < snapshot.entities.length; i++) {
     const e = snapshot.entities[i];
+    // Skip entities whose type is filtered off
+    if (visibleEntityTypes && visibleEntityTypes[e.type] === false) continue;
+    visibleEntityIds.add(e.id);
     const gdp = e.components.Economy?.gdp as number | undefined;
     const theta = (2 * Math.PI * i) / n;
     g.addNode(e.id, {
@@ -67,8 +72,8 @@ export function buildGraph(
   // Dedupe via canonical key (undirected): min(src,tgt)__max(src,tgt)__type.
   const seen = new Set<string>();
   for (const r of snapshot.relationships) {
-    if (!g.hasNode(r.source) || !g.hasNode(r.target)) continue;
-    if (visibleTypes && visibleTypes[r.type] === false) continue;
+    if (!visibleEntityIds.has(r.source) || !visibleEntityIds.has(r.target)) continue;
+    if (visibleRelationshipTypes && visibleRelationshipTypes[r.type] === false) continue;
     const [a, b] = [r.source, r.target].sort();
     const key = `${a}__${b}__${r.type}`;
     if (seen.has(key)) continue;

@@ -8,6 +8,7 @@ import { useWorkspaceStore } from '@/state/workspaceStore';
 import { useSelectionStore } from '@/state/selectionStore';
 import { useHighlightStore } from '@/state/highlightStore';
 import { useNetworkFiltersStore } from '@/state/networkFiltersStore';
+import { useEntityFiltersStore } from '@/state/entityFiltersStore';
 import { RELATIONSHIP_COLORS, buildGraph } from './buildGraph';
 import { buildCascadeFocusGraph } from './buildCascadeFocusGraph';
 import { tokens } from '@/app/theme';
@@ -60,6 +61,9 @@ export function NetworkView(_: ViewProps) {
   const visibleTypes = useNetworkFiltersStore(s => s.visibleTypes);
   const setVisible = useNetworkFiltersStore(s => s.setVisible);
 
+  const visibleEntityTypes = useEntityFiltersStore(s => s.visibleTypes);
+  const setEntityVisible = useEntityFiltersStore(s => s.setVisible);
+
   const containerRef = useRef<HTMLDivElement>(null);
   const sigmaRef = useRef<Sigma | null>(null);
   const [, forceRefresh] = useState(0);
@@ -71,6 +75,17 @@ export function NetworkView(_: ViewProps) {
     if (snapshot) {
       for (const r of snapshot.relationships) {
         counts[r.type] = (counts[r.type] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }, [snapshot]);
+
+  // Count entities per type from the raw snapshot (before filtering)
+  const entityCountsByType = useMemo(() => {
+    const counts: Record<string, number> = {};
+    if (snapshot) {
+      for (const e of snapshot.entities) {
+        counts[e.type] = (counts[e.type] ?? 0) + 1;
       }
     }
     return counts;
@@ -160,7 +175,7 @@ export function NetworkView(_: ViewProps) {
     }
 
     // ---- FULL GRAPH MODE ----
-    const graph = buildGraph(snapshot, visibleTypes);
+    const graph = buildGraph(snapshot, visibleTypes, visibleEntityTypes);
     const fa2Settings = {
       ...forceAtlas2.inferSettings(graph),
       gravity: 1,
@@ -176,6 +191,10 @@ export function NetworkView(_: ViewProps) {
     sigmaRef.current?.kill();
     sigmaRef.current = new Sigma(graph, containerRef.current, {
       labelDensity: 0.07,
+      renderLabels: true,
+      labelColor: { color: tokens.text.primary },
+      labelSize: 11,
+      labelFont: 'system-ui, -apple-system, sans-serif',
 
       nodeReducer: (node, attrs) => {
         const isHighlighted = useHighlightStore.getState().isActive(node);
@@ -297,7 +316,7 @@ export function NetworkView(_: ViewProps) {
     sigmaRef.current.on('leaveEdge', () => setEdgeTooltip(null));
 
     return () => { sigmaRef.current?.kill(); sigmaRef.current = null; };
-  }, [snapshot, cascade, cascadeEnabled, selectedEntity, hoverEntity, setHover, setSearchParams, visibleTypes]);
+  }, [snapshot, cascade, cascadeEnabled, selectedEntity, hoverEntity, setHover, setSearchParams, visibleTypes, visibleEntityTypes]);
 
   if (isLoading) {
     return <div style={{ padding: 16, color: 'var(--text-muted)' }}>Laying out graph…</div>;
@@ -333,7 +352,44 @@ export function NetworkView(_: ViewProps) {
             {forceFullView ? '\u2b24 Full graph' : '\u2726 Cascade only'}
           </button>
         )}
-        {/* Filter chips — hidden in cascade mode since they don't apply */}
+        {/* Entity-type filter chips — hidden in cascade mode */}
+        {!cascadeEnabled && (
+          <div style={{
+            display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center',
+            width: '100%',
+            paddingBottom: 4,
+            borderBottom: '1px solid var(--border-subtle)',
+          }}>
+            <span style={{ fontSize: 10, color: 'var(--text-muted)', padding: '2px 4px', textTransform: 'uppercase' }}>Entities:</span>
+            {Object.keys(entityCountsByType).sort().map(type => {
+              const visible = visibleEntityTypes[type] ?? true;
+              const count = entityCountsByType[type] ?? 0;
+              return (
+                <button
+                  type="button"
+                  key={type}
+                  onClick={() => setEntityVisible(type, !visible)}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 4,
+                    padding: '2px 6px',
+                    background: visible ? 'var(--bg-hover)' : 'transparent',
+                    border: '1px solid var(--border-subtle)',
+                    borderRadius: 3,
+                    cursor: 'pointer',
+                    opacity: visible ? 1 : 0.4,
+                    color: 'var(--text-secondary)',
+                    fontSize: 10,
+                    fontFamily: 'var(--font-sans)',
+                  }}
+                >
+                  <span>{type}</span>
+                  <span style={{ color: 'var(--text-muted)' }}>{count}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {/* Relationship filter chips — hidden in cascade mode since they don't apply */}
         {!cascadeEnabled && Object.entries(RELATIONSHIP_COLORS).map(([type, color]) => {
           const visible = visibleTypes[type] ?? true;
           const count = edgeCountsByType[type] ?? 0;
