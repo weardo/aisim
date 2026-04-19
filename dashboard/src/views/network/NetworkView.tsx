@@ -11,6 +11,7 @@ import { useNetworkFiltersStore } from '@/state/networkFiltersStore';
 import { RELATIONSHIP_COLORS, buildGraph } from './buildGraph';
 import { buildCascadeFocusGraph } from './buildCascadeFocusGraph';
 import { tokens } from '@/app/theme';
+import { useEdgeDiff } from './useEdgeDiff';
 
 interface ViewProps { params: Record<string, unknown>; }
 
@@ -88,6 +89,19 @@ export function NetworkView(_: ViewProps) {
     const timeout = setTimeout(() => clearInterval(iv), 5000);
     return () => { clearInterval(iv); clearTimeout(timeout); };
   }, [highlighted]);
+
+  // Track edge-strength deltas between ticks
+  const edgeDiffs = useEdgeDiff(snapshot);
+
+  // While diffs are live, drive Sigma redraws at ~12 fps so the animated
+  // colour/size transitions are visible without reconstructing the graph.
+  useEffect(() => {
+    const active = Object.keys(edgeDiffs).length;
+    if (active === 0) return;
+    const iv = setInterval(() => sigmaRef.current?.refresh(), 80);
+    const stop = setTimeout(() => clearInterval(iv), 2000);
+    return () => { clearInterval(iv); clearTimeout(stop); };
+  }, [edgeDiffs]);
 
   useEffect(() => {
     if (!snapshot || !containerRef.current) return;
@@ -186,6 +200,13 @@ export function NetworkView(_: ViewProps) {
         const g = sigmaRef.current?.getGraph();
         if (!g) return attrs;
         const [src, tgt] = g.extremities(edge);
+        const edgeType = g.getEdgeAttribute(edge, 'relationshipType') as string;
+
+        // Look up any active diff for this edge
+        const [a, b] = [src, tgt].sort();
+        const diffKey = `${a}__${b}__${edgeType}`;
+        const diff = edgeDiffs[diffKey];
+
         const hstate = useHighlightStore.getState();
         const touched = hstate.isActive(src) || hstate.isActive(tgt);
         const egoFocus = hoverEntity !== null && (src === hoverEntity || tgt === hoverEntity);
@@ -193,6 +214,46 @@ export function NetworkView(_: ViewProps) {
 
         const baseColor: string = (attrs.color as string | undefined) ?? tokens.border.strong;
 
+        // Diff-based animation takes priority over hover/highlight states
+        if (diff) {
+          const now = Date.now();
+          const remainingMs = Math.max(0, diff.expiresAt - now);
+          const progress = 1 - remainingMs / 1500; // 0 at change moment, 1 at expiry
+
+          if (diff.state === 'new') {
+            // Bright green flash fading to normal
+            const flash = 1 - progress * 0.7; // 1.0 → 0.3
+            return {
+              ...attrs,
+              color: withAlpha(tokens.text.success, Math.max(0.3, flash)),
+              size: (attrs.size ?? 1) * (1 + 2 * flash),
+            };
+          }
+          if (diff.state === 'increased') {
+            // Pulse toward success colour then settle
+            const flash = 1 - progress;
+            return {
+              ...attrs,
+              color: withAlpha(tokens.text.success, HOVER_EDGE_ALPHA + flash * 0.3),
+              size: (attrs.size ?? 1) * (1 + flash),
+            };
+          }
+          if (diff.state === 'decreased') {
+            // Fade toward warn, thin out
+            const flash = 1 - progress;
+            return {
+              ...attrs,
+              color: withAlpha(tokens.text.warn, 0.4 + flash * 0.4),
+              size: (attrs.size ?? 1) * (1 - 0.5 * flash),
+            };
+          }
+          if (diff.state === 'removed') {
+            // Fade out in error colour
+            return { ...attrs, color: withAlpha(tokens.text.error, 0.5 - progress * 0.5) };
+          }
+        }
+
+        // Existing hover / highlight paths
         if (touched) {
           return {
             ...attrs,
@@ -300,6 +361,21 @@ export function NetworkView(_: ViewProps) {
             </button>
           );
         })}
+        {/* Tick-change badge — fades away with the diffs */}
+        {Object.keys(edgeDiffs).length > 0 && (
+          <span style={{
+            padding: '2px 8px',
+            background: 'var(--text-accent)',
+            color: 'var(--bg-app)',
+            borderRadius: 3,
+            fontSize: 10,
+            fontWeight: 600,
+            fontFamily: 'var(--font-mono)',
+            marginLeft: 'auto',
+          }}>
+            {Object.keys(edgeDiffs).length} edge{Object.keys(edgeDiffs).length > 1 ? 's' : ''} changed
+          </span>
+        )}
       </div>
 
       {/* Graph container */}
