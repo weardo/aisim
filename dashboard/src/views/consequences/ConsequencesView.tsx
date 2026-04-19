@@ -17,6 +17,27 @@ function escHtml(s: unknown): string {
     .replace(/"/g, '&quot;');
 }
 
+/** Sigma label renderer that strokes a dark outline behind the text for contrast. */
+function drawNodeLabelWithOutline(
+  context: CanvasRenderingContext2D,
+  data: { label?: string | null; x: number; y: number; size: number },
+  settings: { labelSize: number; labelFont: string; labelColor: { color: string } },
+) {
+  if (!data.label) return;
+  const size = settings.labelSize;
+  context.font = `500 ${size}px ${settings.labelFont}`;
+  context.textAlign = 'left';
+  context.textBaseline = 'middle';
+  const x = data.x + data.size + 4;
+  const y = data.y;
+  context.lineWidth = 3;
+  context.lineJoin = 'round';
+  context.strokeStyle = 'rgba(11, 13, 18, 0.92)';
+  context.strokeText(data.label, x, y);
+  context.fillStyle = settings.labelColor.color;
+  context.fillText(data.label, x, y);
+}
+
 export function ConsequencesView(_: ViewProps) {
   const { sessionId, tick } = useParams<{ sessionId?: string; tick?: string }>();
   const [searchParams] = useSearchParams();
@@ -49,6 +70,8 @@ export function ConsequencesView(_: ViewProps) {
         labelDensity: 1,
         labelGridCellSize: 80,
         renderLabels: true,
+        defaultDrawNodeLabel: drawNodeLabelWithOutline,
+        defaultDrawNodeHover: drawNodeLabelWithOutline,
       });
 
       sigmaRef.current.on('enterNode', ({ node }: { node: string }) => {

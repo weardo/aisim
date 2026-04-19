@@ -33,6 +33,30 @@ function withAlpha(hex: string, alpha: number): string {
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
+/**
+ * Custom Sigma label renderer that strokes a dark outline behind the light text —
+ * labels stay readable against bright edges and the dark background alike.
+ */
+function drawNodeLabelWithOutline(
+  context: CanvasRenderingContext2D,
+  data: { label?: string | null; x: number; y: number; size: number; color?: string },
+  settings: { labelSize: number; labelFont: string; labelColor: { color: string } },
+) {
+  if (!data.label) return;
+  const size = settings.labelSize;
+  context.font = `500 ${size}px ${settings.labelFont}`;
+  context.textAlign = 'left';
+  context.textBaseline = 'middle';
+  const x = data.x + data.size + 4;
+  const y = data.y;
+  context.lineWidth = 3;
+  context.lineJoin = 'round';
+  context.strokeStyle = 'rgba(11, 13, 18, 0.92)';  // bg-app at ~90% alpha
+  context.strokeText(data.label, x, y);
+  context.fillStyle = settings.labelColor.color;
+  context.fillText(data.label, x, y);
+}
+
 export function NetworkView(_: ViewProps) {
   const { sessionId, tick } = useParams<{ sessionId?: string; tick?: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -135,6 +159,8 @@ export function NetworkView(_: ViewProps) {
         renderLabels: true,
         labelColor: { color: tokens.text.primary },
         labelSize: 11,
+        defaultDrawNodeLabel: drawNodeLabelWithOutline,
+        defaultDrawNodeHover: drawNodeLabelWithOutline,
         defaultEdgeType: 'arrow',
         edgeReducer: (edge, attrs) => {
           const revealAtHop = graph.getEdgeAttribute(edge, 'revealAtHop') as number;
@@ -195,6 +221,8 @@ export function NetworkView(_: ViewProps) {
       labelColor: { color: tokens.text.primary },
       labelSize: 11,
       labelFont: 'system-ui, -apple-system, sans-serif',
+      defaultDrawNodeLabel: drawNodeLabelWithOutline,
+      defaultDrawNodeHover: drawNodeLabelWithOutline,
 
       nodeReducer: (node, attrs) => {
         const isHighlighted = useHighlightStore.getState().isActive(node);
