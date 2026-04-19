@@ -1382,3 +1382,213 @@ class GraphStore:
             "MATCH (p:Prediction) WHERE p.resolution = 'missed' RETURN COUNT(p)"
         )
         return int(result.get_next()[0])
+
+    # ------------------------------------------------------------------
+    # Phase 7: Relationship-mutation API (strength-based spectra)
+    # ------------------------------------------------------------------
+
+    # Map each relationship type to the property that carries its "strength"
+    # signal (as read by the temporal router and mutation handlers).
+    _STRENGTH_FIELD: dict[str, str] = {
+        "TRADES_WITH": "weight",
+        "ALLIED_WITH": "strength",
+        "RIVALS": "tension",
+        "SANCTIONS": "weight",
+        "SUPPLIES": "weight",
+        "CULTURAL_TIES": "affinity",
+        "INFLUENCES": "strength",
+        "BORDERS": "weight",
+    }
+
+    # Minimal default properties for each relationship type, used when
+    # upsert_relationship creates a new edge from scratch.
+    _EDGE_DEFAULTS: dict[str, dict] = {
+        "TRADES_WITH": {
+            "volume": 0.0, "tariff_rate": 0.0, "dependency_score": 0.0,
+            "weight": 0.0, "transfer_fn": "linear", "sectors": "",
+        },
+        "ALLIED_WITH": {
+            "alliance_type": "", "strength": 0.0, "binding": False,
+            "weight": 0.0,
+        },
+        "RIVALS": {
+            "tension": 0.0, "weight": 0.0, "immutable": False,
+        },
+        "SANCTIONS": {
+            "severity": "", "target_sectors": "", "weight": 0.0,
+        },
+        "SUPPLIES": {
+            "commodity": "", "volume": 0.0, "dependency": 0.0, "weight": 0.0,
+        },
+        "CULTURAL_TIES": {
+            "affinity": 0.0, "bloc": "", "weight": 0.0,
+        },
+        "INFLUENCES": {
+            "influence_type": "", "strength": 0.0, "weight": 0.0,
+        },
+        "BORDERS": {
+            "contested": False, "shared_resources": "", "weight": 0.0,
+        },
+    }
+
+    def _get_current_strength(
+        self,
+        source_eid: int,
+        target_eid: int,
+        edge_type: str,
+    ) -> float | None:
+        """Return the current strength value of an edge, or None if no edge exists."""
+        field = self._STRENGTH_FIELD.get(edge_type, "weight")
+        q = (
+            f"MATCH (a:Entity)-[r:{edge_type}]->(b:Entity) "
+            f"WHERE a.eid = $src AND b.eid = $tgt "
+            f"RETURN r.{field}"
+        )
+        result = self._conn.execute(q, {"src": int(source_eid), "tgt": int(target_eid)})
+        if result.has_next():
+            val = result.get_next()[0]
+            return float(val) if val is not None else 0.0
+        return None
+
+    def upsert_relationship(
+        self,
+        source_eid: int,
+        target_eid: int,
+        edge_type: str,
+        strength_delta: float,
+        tick: float,
+        floor: float = 0.0,
+        ceiling: float = 1.0,
+    ) -> float:
+        """Add `strength_delta` to the current strength of an edge, clamped to
+        [floor, ceiling]. Creates the edge with default properties if it does
+        not exist. Returns the new strength value.
+
+        The strength field used depends on the edge type (weight, strength,
+        tension, or affinity — see _STRENGTH_FIELD). Both that field and the
+        generic ``weight`` column are updated together so the cascade_query
+        weight-filter always reflects the current strength.
+
+        A Mutation log row is written so the temporal view correctly
+        reconstructs strength history.
+        """
+        field = self._STRENGTH_FIELD.get(edge_type, "weight")
+        current = self._get_current_strength(source_eid, target_eid, edge_type)
+
+        if current is None:
+            # Edge doesn't exist — create it with defaults then apply delta
+            defaults = dict(self._EDGE_DEFAULTS.get(edge_type, {}))
+            new_strength = max(floor, min(ceiling, 0.0 + strength_delta))
+            defaults[field] = new_strength
+            defaults["weight"] = new_strength
+            defaults["created_tick"] = float(tick)
+            if "updated_tick" in self._EDGE_DEFAULTS.get(edge_type, {}):
+                defaults["updated_tick"] = float(tick)
+            self.add_edge(edge_type, source_eid, target_eid, defaults, tick=tick)
+            # add_edge logs a "create" row with new_value=0.0.  The temporal
+            # view's replay for "create" inserts a minimal all-zero edge and
+            # then relies on "update" rows to restore real field values.
+            # We must always emit "update" rows for the strength field (and
+            # "weight" when it differs from the strength field) so that
+            # state_at() correctly reflects the initial non-zero strength.
+            if new_strength != 0.0:
+                self._log_mutation(
+                    edge_type, source_eid, target_eid,
+                    field="weight", old_value=0.0, new_value=new_strength,
+                    tick=tick, action="update", event_id=None,
+                )
+                if field != "weight":
+                    self._log_mutation(
+                        edge_type, source_eid, target_eid,
+                        field=field, old_value=0.0, new_value=new_strength,
+                        tick=tick, action="update", event_id=None,
+                    )
+            return new_strength
+        else:
+            old_strength = current
+            new_strength = max(floor, min(ceiling, old_strength + strength_delta))
+            updates: dict[str, object] = {field: new_strength, "weight": new_strength}
+            if "updated_tick" in self._EDGE_DEFAULTS.get(edge_type, {}):
+                updates["updated_tick"] = float(tick)
+            self.update_edge(edge_type, source_eid, target_eid, updates, tick=tick)
+            return new_strength
+
+    def attenuate_relationship(
+        self,
+        source_eid: int,
+        target_eid: int,
+        edge_type: str,
+        factor: float,
+        tick: float,
+    ) -> float:
+        """Multiply the current strength of an edge by `factor` (0.0 = fully
+        suppress, 1.0 = no change). Creates the edge with strength 0.0 if it
+        does not already exist. Returns the new strength value.
+        """
+        field = self._STRENGTH_FIELD.get(edge_type, "weight")
+        current = self._get_current_strength(source_eid, target_eid, edge_type)
+
+        if current is None:
+            # Nothing to attenuate — create the edge at strength 0 so future
+            # upserts have something to work with.
+            defaults = dict(self._EDGE_DEFAULTS.get(edge_type, {}))
+            defaults[field] = 0.0
+            defaults["weight"] = 0.0
+            defaults["created_tick"] = float(tick)
+            if "updated_tick" in self._EDGE_DEFAULTS.get(edge_type, {}):
+                defaults["updated_tick"] = float(tick)
+            self.add_edge(edge_type, source_eid, target_eid, defaults, tick=tick)
+            return 0.0
+        else:
+            old_strength = current
+            new_strength = max(0.0, min(1.0, old_strength * factor))
+            updates: dict[str, object] = {field: new_strength, "weight": new_strength}
+            if "updated_tick" in self._EDGE_DEFAULTS.get(edge_type, {}):
+                updates["updated_tick"] = float(tick)
+            self.update_edge(edge_type, source_eid, target_eid, updates, tick=tick)
+            return new_strength
+
+    def set_relationship_strength(
+        self,
+        source_eid: int,
+        target_eid: int,
+        edge_type: str,
+        to_strength: float,
+        tick: float,
+    ) -> float:
+        """Set the strength of an edge to exactly `to_strength`, clamped to
+        [0.0, 1.0]. Creates the edge with default properties if it does not
+        exist. Returns the (clamped) value.
+        """
+        field = self._STRENGTH_FIELD.get(edge_type, "weight")
+        new_strength = max(0.0, min(1.0, to_strength))
+        current = self._get_current_strength(source_eid, target_eid, edge_type)
+
+        if current is None:
+            defaults = dict(self._EDGE_DEFAULTS.get(edge_type, {}))
+            defaults[field] = new_strength
+            defaults["weight"] = new_strength
+            defaults["created_tick"] = float(tick)
+            if "updated_tick" in self._EDGE_DEFAULTS.get(edge_type, {}):
+                defaults["updated_tick"] = float(tick)
+            self.add_edge(edge_type, source_eid, target_eid, defaults, tick=tick)
+            # Same as upsert_relationship: "create" log stores new_value=0.0 so
+            # we need explicit "update" rows for temporal replay to see the real value.
+            if new_strength != 0.0:
+                self._log_mutation(
+                    edge_type, source_eid, target_eid,
+                    field="weight", old_value=0.0, new_value=new_strength,
+                    tick=tick, action="update", event_id=None,
+                )
+                if field != "weight":
+                    self._log_mutation(
+                        edge_type, source_eid, target_eid,
+                        field=field, old_value=0.0, new_value=new_strength,
+                        tick=tick, action="update", event_id=None,
+                    )
+        else:
+            updates: dict[str, object] = {field: new_strength, "weight": new_strength}
+            if "updated_tick" in self._EDGE_DEFAULTS.get(edge_type, {}):
+                updates["updated_tick"] = float(tick)
+            self.update_edge(edge_type, source_eid, target_eid, updates, tick=tick)
+        return new_strength

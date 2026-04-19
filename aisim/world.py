@@ -665,6 +665,10 @@ class World:
                         self._event_sink(event)
                     except Exception:
                         pass
+                # Apply relationship mutations after sink so handlers see
+                # the fully-dispatched event with its assigned event_id.
+                from aisim.engine.relationship_mutations import apply_mutation
+                apply_mutation(event, self)
             else:
                 # Scheduled events: batched persistence path for performance.
                 self._event_persist_buffer.append({
