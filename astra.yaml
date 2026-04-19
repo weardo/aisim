@@ -1,0 +1,24 @@
+strategy: feature
+model_routing:
+  planner: opus
+  generator: sonnet
+  evaluator: haiku
+max_cost_usd: 10.0
+max_duration_minutes: 120
+detection:
+  stack:
+    - python
+    - node
+    - typescript
+  frameworks:
+    - react
+  size: brownfield
+  file_count: 262
+  test_command: pytest
+  build_command: cd dashboard && tsc -b && vite build
+parallel:
+  enabled: false
+  max_workers: 3
+pr:
+  enabled: false
+  auto_merge: false

@@ -1,0 +1,18 @@
+{
+  "adversary.md": "d6edc7bcf6df74ddd98736de0d763daa754ec3d8fa09df06a913a4b6d875351b",
+  "architect.md": "99b42a0313ba4fc4c38128df18845f874f62e2475b397ec3d6bb23904910997d",
+  "bugfix-adversary.md": "53bd165ddc0e09f06d43a579d65b7e739646b5f6962a2efbddd358ff42d18229",
+  "evaluator.md": "315438a7230d3f9d207fb3c2977b46a600b0afbdc7695846de6bbdf57ea9e60c",
+  "fixer.md": "216153edb73ab5174a5f5b8496442ceb1a99caadd22b17c92ca14fa12d62c685",
+  "generator.md": "7eb3becf97dd6494813e4ce73153da81fcf66c289cdb92e2c3e5b73f65da45aa",
+  "investigator.md": "b096a773208df7a46a8da32b036de36033968159cdd5a95f31d56ef452f46d5e",
+  "refiner.md": "c5691cfc634814f140303ad42ae7e856141ac8f86c40acd656dc6d1ce589efb8",
+  "validator.md": "60875a919d865ceb89a3628bbc3fc7f5dd8c3fcf5d5e2707baf0df47351c6ea7",
+  "verifier.md": "8f53a09150e91d2bad1a6ec44c5a2d44cce59ae5d0d1a97b067135f7e1f7fce7",
+  "browser-tester.md": "1133273dcefb503371500c2d5bec4d3a50fb5fca4dd4dcd37112aaeea8a0d3ba",
+  "code-reviewer.md": "36b291bc6618dedc092fc38f4748ca7a88875aba71b678cef0d47a9a2a477481",
+  "spec-reviewer.md": "652f599471b1d107dc24961b6090f4a2de75d7f5bcb91cea1f7e10a64439be32",
+  "test-runner.md": "cff749e70d7d52728815051f9f1d09a79b7d7d7c620593482cbaaec0fae344f6",
+  ".mcp.json": "bba5642ec225ec6422bc5681f096755a3e773b824b2c964474457cc46592f84a",
+  "astra.yaml": "3fcf644a4da4cb9eb873787e2c60e484bc4d897dec90d098f2c897ec9882c28c"
+}

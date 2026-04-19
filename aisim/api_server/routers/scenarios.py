@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 
 from fastapi import APIRouter, Request
 
@@ -52,22 +53,28 @@ def simulate(session_id: str, req: SimulateRequest, request: Request):
         cur = duck.cursor()
 
         def _persist(event) -> None:
+            # Persist ALL events to the Timeline. Events with Kuzu integer IDs
+            # (from graph.create_event()) get those as their event_id (cascade-lookupable).
+            # Scheduled/heartbeat events (no Kuzu ID) get synthetic IDs so they still
+            # appear on the Timeline; clicking them shows "cascade unavailable" gracefully.
             kuzu_id = getattr(event, "event_id", None)
-            # Only persist events that have a Kuzu integer ID — those are the
-            # ones the Consequences panel can look up for cascades.
-            if kuzu_id is None:
-                return
             try:
-                ki = int(kuzu_id)
+                if kuzu_id is not None:
+                    # Numeric ID from graph.create_event() — cascade-lookupable
+                    event_id_str = str(int(kuzu_id))
+                else:
+                    raise TypeError
             except (TypeError, ValueError):
-                return
+                # Synthetic ID for heartbeat/scheduled events (no Kuzu ID).
+                # Not cascade-lookupable, but still visible on Timeline.
+                event_id_str = f"synthetic:{session_id}:{int(event.time)}:{event.event_type}:{uuid.uuid4().hex[:8]}"
             try:
                 cur.execute(
                     "INSERT OR IGNORE INTO session_events "
                     "(event_id, session_id, tick, event_type, payload_json) "
                     "VALUES (?, ?, ?, ?, ?)",
                     [
-                        str(ki),
+                        event_id_str,
                         session_id,
                         int(event.time),
                         str(event.event_type),

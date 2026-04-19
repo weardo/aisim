@@ -1,0 +1,1 @@
+{"root":["./vite.config.ts","./tests/setup.ts","./tests/e2e/a11y.spec.ts","./tests/e2e/create-session.spec.ts","./tests/e2e/fork-branch.spec.ts","./tests/e2e/full-flow.spec.ts","./tests/e2e/real-session.spec.ts","./tests/e2e/seek-tick.spec.ts","./tests/msw/handlers.ts","./tests/msw/scenarios.ts"],"version":"5.9.3"}
