@@ -1,10 +1,12 @@
-import { useParams, useNavigate } from 'react-router';
+import { useMemo } from 'react';
+import { useParams, useNavigate, useSearchParams } from 'react-router';
 import { useCalibrationStatus } from '@/api/queries/useCalibration';
 import { useSession } from '@/api/queries/useSession';
 import { useJob } from '@/api/queries/useJob';
 import { useSessionJobStore } from '@/state/sessionJobStore';
 import { useStepSession } from '@/api/queries/mutations/useStepSession';
 import { useHighlightStore } from '@/state/highlightStore';
+import { useSessionEvents } from '@/api/queries/useSessionEvents';
 
 export function StatusBar() {
   const { sessionId, branchId, tick } = useParams<{ sessionId?: string; branchId?: string; tick?: string }>();
@@ -26,10 +28,27 @@ export function StatusBar() {
     const b = branchId ?? 'main';
     navigate(`/s/${sessionId}/b/${b}/t/${result.to_tick}`, { replace: true });
   };
+  const [searchParams] = useSearchParams();
+  const currentTick = Number(tick ?? 0);
   const { data: cal } = useCalibrationStatus();
   const { data: session } = useSession(sessionId);
   const jobId = useSessionJobStore(s => s.getJobForSession(sessionId));
   const { data: job } = useJob(jobId);
+  const { data: events } = useSessionEvents(sessionId, 0, session?.total_ticks ?? 10_000);
+
+  const nextEvent = useMemo(() => {
+    if (!events || events.length === 0) return null;
+    const sorted = [...events].sort((a, b) => a.tick - b.tick);
+    return sorted.find(e => e.tick > currentTick) ?? null;
+  }, [events, currentTick]);
+
+  const jumpToNextEvent = () => {
+    if (!nextEvent || !sessionId) return;
+    const b = branchId ?? 'main';
+    const next = new URLSearchParams(searchParams);
+    next.set('event', nextEvent.event_id);
+    navigate(`/s/${sessionId}/b/${b}/t/${nextEvent.tick}?${next.toString()}`, { replace: true });
+  };
 
   return (
     <footer
@@ -78,6 +97,21 @@ export function StatusBar() {
               title="Advance 10 ticks"
             >
               ▶▶ +10
+            </button>
+            <button
+              type="button"
+              onClick={jumpToNextEvent}
+              disabled={!nextEvent}
+              style={{
+                ...stepBtn,
+                background: nextEvent ? 'var(--text-success)' : 'var(--bg-tile)',
+                color: nextEvent ? 'var(--bg-app)' : 'var(--text-muted)',
+                cursor: nextEvent ? 'pointer' : 'not-allowed',
+                opacity: nextEvent ? 1 : 0.6,
+              }}
+              title={nextEvent ? `Jump to next event: ${nextEvent.event_type} @ tick ${nextEvent.tick}` : 'No more events after current tick'}
+            >
+              {nextEvent ? `▶ ${nextEvent.event_type}@${nextEvent.tick}` : '▶ Next event'}
             </button>
             {step.isPending && (
               <span style={{ color: 'var(--text-accent)', marginLeft: 4 }}>stepping…</span>
