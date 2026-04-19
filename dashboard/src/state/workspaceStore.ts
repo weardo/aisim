@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { MosaicNode } from 'react-mosaic-component';
 
-export type ViewKind = 'timeline' | 'network' | 'consequences' | 'branches' | 'entity' | 'accuracy';
+export type ViewKind = 'timeline' | 'network' | 'consequences' | 'branches' | 'entity' | 'accuracy' | 'events';
 export type PanelId = string;
 export interface Panel { kind: ViewKind; params: Record<string, unknown>; }
 export type Layout = MosaicNode<PanelId> | null;

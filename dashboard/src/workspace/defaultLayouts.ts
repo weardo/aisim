@@ -34,5 +34,18 @@ export const defaultLayouts: Record<string, WorkspaceState> = {
       tl: { kind: 'timeline', params: {} },
     },
   },
+  liveStep: {
+    layout: {
+      direction: 'row',
+      first: 'net',
+      second: { direction: 'column', first: 'evt', second: 'cons', splitPercentage: 60 },
+      splitPercentage: 50,
+    },
+    panels: {
+      net: { kind: 'network', params: {} },
+      evt: { kind: 'events', params: {} },
+      cons: { kind: 'consequences', params: {} },
+    },
+  },
   empty: { layout: null, panels: {} },
 };

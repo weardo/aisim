@@ -15,6 +15,8 @@ const ConsequencesView = lazy(() =>
   import('./consequences/ConsequencesView').then(m => ({ default: m.ConsequencesView })));
 const AccuracyView = lazy(() =>
   import('./accuracy/AccuracyView').then(m => ({ default: m.AccuracyView })));
+const EventsView = lazy(() =>
+  import('./events/EventsView').then(m => ({ default: m.EventsView })));
 
 export const viewRegistry: Record<ViewKind, React.FC<ViewProps>> = {
   timeline: TimelineView,
@@ -23,4 +25,5 @@ export const viewRegistry: Record<ViewKind, React.FC<ViewProps>> = {
   branches: BranchesView,
   entity: EntityView,
   accuracy: AccuracyView,
+  events: EventsView,
 };

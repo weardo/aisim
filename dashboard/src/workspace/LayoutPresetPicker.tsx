@@ -16,6 +16,7 @@ export function LayoutPresetPicker() {
       <option value="overview">Overview</option>
       <option value="analyst">Analyst</option>
       <option value="calibration">Calibration</option>
+      <option value="liveStep">Live Step</option>
       <option value="empty">Empty</option>
     </select>
   );
