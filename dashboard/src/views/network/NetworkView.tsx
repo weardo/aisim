@@ -3,11 +3,13 @@ import { useParams, useSearchParams } from 'react-router';
 import Sigma from 'sigma';
 import forceAtlas2 from 'graphology-layout-forceatlas2';
 import { useTickSnapshot } from '@/api/queries/useTickSnapshot';
+import { useCascade } from '@/api/queries/useCascade';
 import { useWorkspaceStore } from '@/state/workspaceStore';
 import { useSelectionStore } from '@/state/selectionStore';
 import { useHighlightStore } from '@/state/highlightStore';
 import { useNetworkFiltersStore } from '@/state/networkFiltersStore';
 import { RELATIONSHIP_COLORS, buildGraph } from './buildGraph';
+import { buildCascadeFocusGraph } from './buildCascadeFocusGraph';
 import { tokens } from '@/app/theme';
 
 interface ViewProps { params: Record<string, unknown>; }
@@ -33,9 +35,23 @@ export function NetworkView(_: ViewProps) {
   const { sessionId, tick } = useParams<{ sessionId?: string; tick?: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedEntity = searchParams.get('entity');
+  const cascadeEventId = searchParams.get('event');
   const dragTick = useWorkspaceStore(s => s.dragTick);
   const displayTick = dragTick ?? Number(tick ?? 0);
   const { data: snapshot, isLoading } = useTickSnapshot(sessionId, displayTick);
+
+  // Toggle to allow user to view full graph even while an event is selected
+  const [forceFullView, setForceFullView] = useState(false);
+  const cascadeEnabled = !!cascadeEventId && !forceFullView;
+
+  const { data: cascade } = useCascade(sessionId, cascadeEventId, Number(tick ?? 0));
+
+  // Track the mount time for the cascade animation stagger
+  const cascadeMountTimeRef = useRef<number>(Date.now());
+  useEffect(() => {
+    if (cascadeEnabled && cascade) cascadeMountTimeRef.current = Date.now();
+  }, [cascadeEventId, cascadeEnabled, cascade]);
+
   const setHover = useSelectionStore(s => s.setHoverEntity);
   const hoverEntity = useSelectionStore(s => s.hoverEntity);
   const highlighted = useHighlightStore(s => s.highlighted);
@@ -76,6 +92,60 @@ export function NetworkView(_: ViewProps) {
   useEffect(() => {
     if (!snapshot || !containerRef.current) return;
 
+    // ---- CASCADE FOCUS MODE ----
+    if (cascadeEnabled && cascade) {
+      const sourceName = cascade.nodes.find(
+        n => !(n as unknown as { entity_name?: string }).entity_name,
+      )?.event_type ?? null;
+      const graph = buildCascadeFocusGraph(cascade, sourceName);
+
+      sigmaRef.current?.kill();
+      sigmaRef.current = new Sigma(graph, containerRef.current, {
+        labelDensity: 1,
+        labelGridCellSize: 80,
+        renderLabels: true,
+        labelColor: { color: tokens.text.primary },
+        labelSize: 11,
+        defaultEdgeType: 'arrow',
+        edgeReducer: (edge, attrs) => {
+          const revealAtHop = graph.getEdgeAttribute(edge, 'revealAtHop') as number;
+          // Compute alpha based on elapsed time since cascade mount
+          const elapsed = Date.now() - cascadeMountTimeRef.current;
+          const revealAt = 200 + revealAtHop * 400; // hop 1 at 200ms, hop 2 at 600ms, etc.
+          const alpha =
+            elapsed > revealAt + 600
+              ? 1.0
+              : elapsed > revealAt
+                ? (elapsed - revealAt) / 600
+                : 0;
+          const base = attrs.color as string;
+          return { ...attrs, color: withAlpha(base, alpha) };
+        },
+        nodeReducer: (node, attrs) => {
+          const hop = graph.getNodeAttribute(node, 'hop') as number;
+          if (hop === 0) {
+            return { ...attrs, zIndex: 2, color: tokens.text.warn };
+          }
+          return attrs;
+        },
+      });
+
+      sigmaRef.current.on('enterNode', ({ node }: { node: string }) => setHover(node));
+      sigmaRef.current.on('leaveNode', () => setHover(null));
+
+      // Force periodic refreshes for the first 3.5 seconds so the staggered reveal animates
+      const iv = setInterval(() => sigmaRef.current?.refresh(), 100);
+      const stopIv = setTimeout(() => clearInterval(iv), 3500);
+
+      return () => {
+        clearInterval(iv);
+        clearTimeout(stopIv);
+        sigmaRef.current?.kill();
+        sigmaRef.current = null;
+      };
+    }
+
+    // ---- FULL GRAPH MODE ----
     const graph = buildGraph(snapshot, visibleTypes);
     const fa2Settings = {
       ...forceAtlas2.inferSettings(graph),
@@ -166,7 +236,7 @@ export function NetworkView(_: ViewProps) {
     sigmaRef.current.on('leaveEdge', () => setEdgeTooltip(null));
 
     return () => { sigmaRef.current?.kill(); sigmaRef.current = null; };
-  }, [snapshot, selectedEntity, hoverEntity, setHover, setSearchParams, visibleTypes]);
+  }, [snapshot, cascade, cascadeEnabled, selectedEntity, hoverEntity, setHover, setSearchParams, visibleTypes]);
 
   if (isLoading) {
     return <div style={{ padding: 16, color: 'var(--text-muted)' }}>Laying out graph…</div>;
@@ -180,8 +250,30 @@ export function NetworkView(_: ViewProps) {
         fontSize: 11, color: 'var(--text-secondary)', flexWrap: 'wrap',
         borderBottom: '1px solid var(--border-subtle)',
         background: 'var(--bg-panel)',
+        alignItems: 'center',
       }}>
-        {Object.entries(RELATIONSHIP_COLORS).map(([type, color]) => {
+        {/* View toggle — only visible when an event is selected */}
+        {cascadeEventId && (
+          <button
+            type="button"
+            onClick={() => setForceFullView(v => !v)}
+            style={{
+              padding: '2px 8px',
+              background: forceFullView ? 'transparent' : 'var(--text-accent)',
+              color: forceFullView ? 'var(--text-secondary)' : 'var(--bg-app)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 3,
+              fontSize: 10,
+              cursor: 'pointer',
+              fontFamily: 'var(--font-sans)',
+            }}
+            title={forceFullView ? 'Show cascade-only view' : 'Show full trade graph'}
+          >
+            {forceFullView ? '\u2b24 Full graph' : '\u2726 Cascade only'}
+          </button>
+        )}
+        {/* Filter chips — hidden in cascade mode since they don't apply */}
+        {!cascadeEnabled && Object.entries(RELATIONSHIP_COLORS).map(([type, color]) => {
           const visible = visibleTypes[type] ?? true;
           const count = edgeCountsByType[type] ?? 0;
           return (
