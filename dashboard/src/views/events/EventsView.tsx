@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { Fragment, useState, useRef, useEffect } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { useSession } from '@/api/queries/useSession';
 import { useSessionEvents } from '@/api/queries/useSessionEvents';
@@ -50,7 +50,10 @@ export function EventsView(_: ViewProps) {
       next.set('event', ev.event_id);
       return next;
     }, { replace: true });
-    setExpanded(expanded === ev.event_id ? null : ev.event_id);
+  };
+
+  const toggleExpanded = (eventId: string) => {
+    setExpanded(prev => (prev === eventId ? null : eventId));
   };
 
   return (
@@ -61,6 +64,7 @@ export function EventsView(_: ViewProps) {
             color: 'var(--text-muted)', textAlign: 'left',
             position: 'sticky', top: 0, background: 'var(--bg-panel)',
           }}>
+            <th style={{ padding: '6px 8px', width: 18 }} aria-label="expand" />
             <th style={{ padding: '6px 8px' }}>Tick</th>
             <th style={{ padding: '6px 8px' }}>Type</th>
             <th style={{ padding: '6px 8px' }}>Source</th>
@@ -74,10 +78,10 @@ export function EventsView(_: ViewProps) {
             const isSelected = selectedEvent === e.event_id;
             const isExpanded = expanded === e.event_id;
             return (
-              <>
+              <Fragment key={e.event_id}>
                 <tr
-                  key={e.event_id}
                   onClick={() => selectEvent(e)}
+                  aria-expanded={isExpanded}
                   style={{
                     borderTop: '1px solid var(--border-subtle)',
                     cursor: 'pointer',
@@ -95,6 +99,25 @@ export function EventsView(_: ViewProps) {
                       (ev.currentTarget as HTMLTableRowElement).style.background = 'transparent';
                   }}
                 >
+                  <td
+                    onClick={ev => { ev.stopPropagation(); toggleExpanded(e.event_id); }}
+                    role="button"
+                    aria-label={isExpanded ? 'Collapse event details' : 'Expand event details'}
+                    style={{
+                      padding: '4px 0 4px 8px',
+                      color: isExpanded ? 'var(--text-accent)' : 'var(--text-muted)',
+                      fontSize: 10,
+                      userSelect: 'none',
+                      width: 18,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span style={{
+                      display: 'inline-block',
+                      transform: isExpanded ? 'rotate(90deg)' : 'rotate(0deg)',
+                      transition: 'transform 120ms ease-out',
+                    }}>▸</span>
+                  </td>
                   <td style={{ padding: '4px 8px', fontFamily: 'var(--font-mono)' }}>{e.tick}</td>
                   <td style={{ padding: '4px 8px' }}>{e.event_type}</td>
                   <td style={{ padding: '4px 8px', color: e.source_name ? 'var(--text-primary)' : 'var(--text-muted)' }}>
@@ -111,8 +134,8 @@ export function EventsView(_: ViewProps) {
                   </td>
                 </tr>
                 {isExpanded && (
-                  <tr key={e.event_id + '_details'}>
-                    <td colSpan={6} style={{ padding: 0, background: 'var(--bg-app)' }}>
+                  <tr>
+                    <td colSpan={7} style={{ padding: 0, background: 'var(--bg-app)' }}>
                       <pre style={{
                         margin: 0, padding: 12,
                         fontSize: 11, fontFamily: 'var(--font-mono)',
@@ -123,7 +146,7 @@ export function EventsView(_: ViewProps) {
                     </td>
                   </tr>
                 )}
-              </>
+              </Fragment>
             );
           })}
         </tbody>

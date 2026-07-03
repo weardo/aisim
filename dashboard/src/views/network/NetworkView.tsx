@@ -40,7 +40,11 @@ function withAlpha(hex: string, alpha: number): string {
 function drawNodeLabelWithOutline(
   context: CanvasRenderingContext2D,
   data: { label?: string | null; x: number; y: number; size: number; color?: string },
-  settings: { labelSize: number; labelFont: string; labelColor: { color: string } },
+  settings: {
+    labelSize: number;
+    labelFont: string;
+    labelColor: { color?: string; attribute?: string };
+  },
 ) {
   if (!data.label) return;
   const size = settings.labelSize;
@@ -53,7 +57,7 @@ function drawNodeLabelWithOutline(
   context.lineJoin = 'round';
   context.strokeStyle = 'rgba(11, 13, 18, 0.92)';  // bg-app at ~90% alpha
   context.strokeText(data.label, x, y);
-  context.fillStyle = settings.labelColor.color;
+  context.fillStyle = settings.labelColor.color ?? tokens.text.primary;
   context.fillText(data.label, x, y);
 }
 
